@@ -80,3 +80,14 @@ test('membership capacity checks serialize concurrent group and community change
   assert.match(server, /tx\.groupMember\.count\(\{ where: \{ groupId: id, status: 'ACTIVE' \} \}\)/);
   assert.match(server, /tx\.communityMember\.count\(\{ where: \{ communityId: id, status: 'ACTIVE' \} \}\)/);
 });
+
+test('approval permissions are revalidated after acquiring the capacity lock', () => {
+  assert.match(server, /const currentActor = await tx\.groupMember\.findUnique/);
+  assert.match(server, /const currentActor = await tx\.communityMember\.findUnique/);
+  assert.match(server, /currentActor\?\.status === 'ACTIVE'/);
+});
+
+test('legacy owner assignment claims only an unowned community atomically', () => {
+  assert.match(server, /tx\.community\.updateMany\(\{ where: \{ id, ownerId: null \}/);
+  assert.match(server, /if \(claimed\.count !== 1\) return false/);
+});
