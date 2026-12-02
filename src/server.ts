@@ -352,7 +352,7 @@ app.get('/api/groups', { preHandler: auth }, async (req) => ({ groups: await pri
 app.post('/api/groups/:id/join', { preHandler: auth }, async (req, reply) => {
   const id = String((req.params as any).id);
   const group = await prisma.socialGroup.findUnique({ where: { id }, include: { _count: { select: { members: { where: { status: 'ACTIVE' } } } } } });
-  if (!group || (group.visibility === 'PRIVATE' && group.joinPolicy === 'INVITE_ONLY')) return reply.code(404).send({ error: 'Group not found or invite required.' });
+  if (!group || group.joinPolicy === 'INVITE_ONLY' || group.visibility === 'PRIVATE') return reply.code(404).send({ error: 'Group not found or invite required.' });
   if (group.ownerId === req.user!.id) return { joined: true, status: 'ACTIVE' };
   const existing = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
   if (existing) return reply.code(409).send({ error: 'Membership request already exists.', status: existing.status });
@@ -365,7 +365,7 @@ app.post('/api/groups/:id/members/:userId/approve', { preHandler: auth }, async 
   const id = String((req.params as any).id), userId = String((req.params as any).userId);
   const group = await prisma.socialGroup.findUnique({ where: { id } });
   const actor = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
-  if (!group || (group.ownerId !== req.user!.id && !['OWNER', 'MODERATOR'].includes(actor?.role || ''))) return reply.code(403).send({ error: 'Only group owners or moderators can approve members.' });
+  if (!group || (group.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active group owners or moderators can approve members.' });
   const count = await prisma.groupMember.count({ where: { groupId: id, status: 'ACTIVE' } });
   if (count >= group.maxMembers) return reply.code(409).send({ error: 'Group has reached its member limit.' });
   const result = await prisma.groupMember.updateMany({ where: { groupId: id, userId, status: 'PENDING' }, data: { status: 'ACTIVE', joinedAt: new Date() } });
@@ -375,7 +375,7 @@ app.post('/api/groups/:id/members/:userId/reject', { preHandler: auth }, async (
   const id = String((req.params as any).id), userId = String((req.params as any).userId);
   const group = await prisma.socialGroup.findUnique({ where: { id } });
   const actor = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
-  if (!group || (group.ownerId !== req.user!.id && !['OWNER', 'MODERATOR'].includes(actor?.role || ''))) return reply.code(403).send({ error: 'Only group owners or moderators can reject members.' });
+  if (!group || (group.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active group owners or moderators can reject members.' });
   const result = await prisma.groupMember.deleteMany({ where: { groupId: id, userId, status: 'PENDING' } });
   return result.count ? { rejected: true } : reply.code(404).send({ error: 'Pending membership not found.' });
 });
@@ -451,7 +451,7 @@ app.post('/api/communities', { preHandler: auth }, async (req, reply) => {
 app.post('/api/communities/:id/join', { preHandler: auth }, async (req, reply) => {
   const id = String((req.params as any).id);
   const community = await prisma.community.findUnique({ where: { id } });
-  if (!community || (community.visibility === 'PRIVATE' && community.joinPolicy === 'INVITE_ONLY')) return reply.code(404).send({ error: 'Community not found or invitation required.' });
+  if (!community || community.joinPolicy === 'INVITE_ONLY' || community.visibility === 'PRIVATE') return reply.code(404).send({ error: 'Community not found or invitation required.' });
   if (community.ownerId === req.user!.id) return { joined: true, status: 'ACTIVE' };
   const existing = await prisma.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
   if (existing) return reply.code(409).send({ error: 'Membership request already exists.', status: existing.status });
@@ -465,7 +465,7 @@ app.post('/api/communities/:id/members/:userId/approve', { preHandler: auth }, a
   const id = String((req.params as any).id), userId = String((req.params as any).userId);
   const community = await prisma.community.findUnique({ where: { id } });
   const actor = await prisma.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
-  if (!community || (community.ownerId !== req.user!.id && !['OWNER', 'MODERATOR'].includes(actor?.role || ''))) return reply.code(403).send({ error: 'Only community owners or moderators can approve members.' });
+  if (!community || (community.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active community owners or moderators can approve members.' });
   const count = await prisma.communityMember.count({ where: { communityId: id, status: 'ACTIVE' } });
   if (count >= community.maxMembers) return reply.code(409).send({ error: 'Community has reached its member limit.' });
   const result = await prisma.communityMember.updateMany({ where: { communityId: id, userId, status: 'PENDING' }, data: { status: 'ACTIVE', approvedAt: new Date() } });
@@ -475,7 +475,7 @@ app.post('/api/communities/:id/members/:userId/reject', { preHandler: auth }, as
   const id = String((req.params as any).id), userId = String((req.params as any).userId);
   const community = await prisma.community.findUnique({ where: { id } });
   const actor = await prisma.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
-  if (!community || (community.ownerId !== req.user!.id && !['OWNER', 'MODERATOR'].includes(actor?.role || ''))) return reply.code(403).send({ error: 'Only community owners or moderators can reject members.' });
+  if (!community || (community.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active community owners or moderators can reject members.' });
   const result = await prisma.communityMember.deleteMany({ where: { communityId: id, userId, status: 'PENDING' } });
   return result.count ? { rejected: true } : reply.code(404).send({ error: 'Pending membership not found.' });
 });
