@@ -110,3 +110,14 @@ test('membership rejection revalidates moderator permissions inside the locked t
   assert.match(communityReject, /SELECT id FROM Community WHERE id = \$\{id\} FOR UPDATE/);
   assert.match(communityReject, /tx\.communityMember\.findUnique/);
 });
+
+test('invitation permissions are revalidated inside the locked transaction', () => {
+  const groupInvite = server.slice(server.indexOf("app.post('/api/groups/:id/invitations'"), server.indexOf("app.post('/api/groups/:id/invitations/respond'"));
+  const communityInvite = server.slice(server.indexOf("app.post('/api/communities/:id/invitations'"), server.indexOf("app.post('/api/communities/:id/invitations/respond'"));
+  assert.match(groupInvite, /prisma\.\$transaction\(async tx =>/);
+  assert.match(groupInvite, /SELECT id FROM SocialGroup WHERE id = \$\{id\} FOR UPDATE/);
+  assert.match(groupInvite, /tx\.groupMember\.findUnique/);
+  assert.match(communityInvite, /prisma\.\$transaction\(async tx =>/);
+  assert.match(communityInvite, /SELECT id FROM Community WHERE id = \$\{id\} FOR UPDATE/);
+  assert.match(communityInvite, /tx\.communityMember\.findUnique/);
+});
