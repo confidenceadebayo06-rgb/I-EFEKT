@@ -55,3 +55,20 @@ test('invite-only and private spaces reject direct join requests', () => {
 test('only active moderators can approve or reject memberships', () => {
   assert.equal((server.match(/actor\?\.status === 'ACTIVE' && \['OWNER', 'MODERATOR'\]\.includes\(actor\.role\)/g) || []).length, 4);
 });
+
+test('invited members must accept before gaining group or community access', () => {
+  assert.match(server, /status: 'INVITED'/);
+  assert.match(server, /\/api\/groups\/:id\/invitations\/respond/);
+  assert.match(server, /\/api\/communities\/:id\/invitations\/respond/);
+  assert.match(server, /member\.status !== 'ACTIVE'/);
+});
+
+test('group message writes require active membership', () => {
+  assert.match(server, /if \(!member \|\| member\.status !== 'ACTIVE'\) return reply\.code\(403\)/);
+});
+
+test('legacy community ownership assignment is restricted to configured administrators', () => {
+  assert.match(server, /COMMUNITY_GOVERNANCE_ADMIN_USER_IDS/);
+  assert.match(server, /assign-legacy-owner/);
+  assert.match(server, /if \(community\.ownerId\) return reply\.code\(409\)/);
+});
