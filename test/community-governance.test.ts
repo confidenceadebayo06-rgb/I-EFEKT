@@ -99,3 +99,14 @@ test('private group and community listings expose spaces only to active members'
   assert.match(server, /\/api\/groups\/invitations/);
   assert.match(server, /\/api\/communities\/invitations/);
 });
+
+test('membership rejection revalidates moderator permissions inside the locked transaction', () => {
+  const groupReject = server.slice(server.indexOf("app.post('/api/groups/:id/members/:userId/reject'"), server.indexOf("app.get('/api/groups/:id/messages'"));
+  const communityReject = server.slice(server.indexOf("app.post('/api/communities/:id/members/:userId/reject'"), server.indexOf("app.post('/api/communities/:id/assign-legacy-owner'"));
+  assert.match(groupReject, /prisma\.\$transaction\(async tx =>/);
+  assert.match(groupReject, /SELECT id FROM SocialGroup WHERE id = \$\{id\} FOR UPDATE/);
+  assert.match(groupReject, /tx\.groupMember\.findUnique/);
+  assert.match(communityReject, /prisma\.\$transaction\(async tx =>/);
+  assert.match(communityReject, /SELECT id FROM Community WHERE id = \$\{id\} FOR UPDATE/);
+  assert.match(communityReject, /tx\.communityMember\.findUnique/);
+});
