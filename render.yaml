@@ -1,0 +1,79 @@
+# Render Blueprint for an isolated I-EFEKT staging environment.
+# Provisioning requires explicit approval in Render; review all plan costs first.
+services:
+  - type: pserv
+    name: iefekt-mysql-staging
+    runtime: image
+    image:
+      url: docker.io/library/mysql:8.4
+    region: frankfurt
+    plan: starter
+    envVars:
+      - key: MYSQL_DATABASE
+        value: iefekt
+      - key: MYSQL_USER
+        value: iefekt_app
+      - key: MYSQL_PASSWORD
+        generateValue: true
+      - key: MYSQL_ROOT_PASSWORD
+        generateValue: true
+    disk:
+      name: mysql-data
+      mountPath: /var/lib/mysql
+      sizeGB: 10
+
+  - type: keyvalue
+    name: iefekt-redis-staging
+    region: frankfurt
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+    persistenceMode: off
+
+  - type: web
+    name: iefekt-staging-api
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    branch: safety/recovery-guardrails-20261202
+    dockerCommand: sh ./scripts/render-start.sh
+    preDeployCommand: sh ./scripts/render-predeploy.sh
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_ORIGIN
+        fromService:
+          name: iefekt-staging-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: MYSQL_HOST
+        fromService:
+          name: iefekt-mysql-staging
+          type: pserv
+          property: host
+      - key: MYSQL_PORT
+        fromService:
+          name: iefekt-mysql-staging
+          type: pserv
+          property: port
+      - key: MYSQL_DATABASE
+        value: iefekt
+      - key: MYSQL_USER
+        value: iefekt_app
+      - key: MYSQL_PASSWORD
+        fromService:
+          name: iefekt-mysql-staging
+          type: pserv
+          envVarKey: MYSQL_PASSWORD
+      - key: REDIS_URL
+        fromService:
+          name: iefekt-redis-staging
+          type: keyvalue
+          property: connectionString
