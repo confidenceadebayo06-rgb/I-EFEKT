@@ -3,6 +3,8 @@ set -eu
 
 # Build Prisma's MySQL URL from Render's private-service references.
 # URL() safely percent-encodes usernames and passwords.
+# TiDB Cloud Starter public endpoints require TLS; Prisma's strict mode
+# verifies the server certificate using Node's trusted CA store.
 if [ -z "${DATABASE_URL:-}" ]; then
   : "${MYSQL_HOST:?MYSQL_HOST is required}"
   : "${MYSQL_PORT:=3306}"
@@ -19,6 +21,9 @@ if [ -z "${DATABASE_URL:-}" ]; then
     url.pathname = "/" + process.env.MYSQL_DATABASE;
     url.searchParams.set("connection_limit", "20");
     url.searchParams.set("pool_timeout", "20");
+    if (process.env.MYSQL_TLS !== "false") {
+      url.searchParams.set("sslaccept", "strict");
+    }
     process.stdout.write(url.toString());
   ')"
 fi
