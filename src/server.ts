@@ -411,12 +411,15 @@ app.post('/api/groups/:id/members/:userId/approve', { preHandler: auth }, async 
     await tx.$queryRaw`SELECT id FROM SocialGroup WHERE id = ${id} FOR UPDATE`;
     const current = await tx.socialGroup.findUnique({ where: { id } });
     if (!current) return 'missing' as const;
+    const currentActor = await tx.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
+    if (current.ownerId !== req.user!.id && !(currentActor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(currentActor.role))) return 'forbidden' as const;
     const count = await tx.groupMember.count({ where: { groupId: id, status: 'ACTIVE' } });
     if (count >= current.maxMembers) return 'full' as const;
     const result = await tx.groupMember.updateMany({ where: { groupId: id, userId, status: 'PENDING' }, data: { status: 'ACTIVE', joinedAt: new Date() } });
     return result.count ? 'approved' as const : 'not-pending' as const;
   });
   if (outcome === 'missing') return reply.code(404).send({ error: 'Group not found.' });
+  if (outcome === 'forbidden') return reply.code(403).send({ error: 'Only active group owners or moderators can approve members.' });
   if (outcome === 'full') return reply.code(409).send({ error: 'Group has reached its member limit.' });
   return outcome === 'approved' ? { approved: true } : reply.code(404).send({ error: 'Pending membership not found.' });
 });
@@ -559,12 +562,15 @@ app.post('/api/communities/:id/members/:userId/approve', { preHandler: auth }, a
     await tx.$queryRaw`SELECT id FROM Community WHERE id = ${id} FOR UPDATE`;
     const current = await tx.community.findUnique({ where: { id } });
     if (!current) return 'missing' as const;
+    const currentActor = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
+    if (current.ownerId !== req.user!.id && !(currentActor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(currentActor.role))) return 'forbidden' as const;
     const count = await tx.communityMember.count({ where: { communityId: id, status: 'ACTIVE' } });
     if (count >= current.maxMembers) return 'full' as const;
     const result = await tx.communityMember.updateMany({ where: { communityId: id, userId, status: 'PENDING' }, data: { status: 'ACTIVE', approvedAt: new Date() } });
     return result.count ? 'approved' as const : 'not-pending' as const;
   });
   if (outcome === 'missing') return reply.code(404).send({ error: 'Community not found.' });
+  if (outcome === 'forbidden') return reply.code(403).send({ error: 'Only active community owners or moderators can approve members.' });
   if (outcome === 'full') return reply.code(409).send({ error: 'Community has reached its member limit.' });
   return outcome === 'approved' ? { approved: true } : reply.code(404).send({ error: 'Pending membership not found.' });
 });
@@ -586,10 +592,13 @@ app.post('/api/communities/:id/assign-legacy-owner', { preHandler: auth }, async
   if (community.ownerId) return reply.code(409).send({ error: 'This community already has an owner.' });
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
   if (!user) return reply.code(404).send({ error: 'User not found.' });
-  await prisma.$transaction(async tx => {
-    await tx.community.update({ where: { id }, data: { ownerId: userId } });
+  const assigned = await prisma.$transaction(async tx => {
+    const claimed = await tx.community.updateMany({ where: { id, ownerId: null }, data: { ownerId: userId } });
+    if (claimed.count !== 1) return false;
     await tx.communityMember.upsert({ where: { communityId_userId: { communityId: id, userId } }, create: { communityId: id, userId, role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() }, update: { role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() } });
+    return true;
   });
+  if (!assigned) return reply.code(409).send({ error: 'This community already has an owner.' });
   return { assigned: true, ownerId: userId };
 });
 app.post('/api/communities/:id/leave', { preHandler: auth }, async (req) => { const id = String((req.params as any).id); await prisma.communityMember.deleteMany({ where: { communityId: id, userId: req.user!.id, role: { not: 'OWNER' } } }); return { joined: false }; });
