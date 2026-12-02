@@ -346,7 +346,7 @@ app.post('/api/groups', { preHandler: auth }, async (req, reply) => {
 });
 app.get('/api/groups', { preHandler: auth }, async (req) => ({ groups: await prisma.socialGroup.findMany({
   where: { OR: [{ visibility: 'PUBLIC' }, { ownerId: req.user!.id }, { members: { some: { userId: req.user!.id } } }] },
-  include: { _count: { select: { members: true } }, members: { where: { userId: req.user!.id }, select: { status: true, role: true } } },
+  include: { _count: { select: { members: { where: { status: 'ACTIVE' } } } }, members: { where: { userId: req.user!.id }, select: { status: true, role: true } } },
   orderBy: { createdAt: 'desc' }
 }) }));
 app.post('/api/groups/:id/join', { preHandler: auth }, async (req, reply) => {
