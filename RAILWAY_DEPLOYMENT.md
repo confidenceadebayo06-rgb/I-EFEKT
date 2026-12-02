@@ -14,4 +14,4 @@
 
 Keep MySQL private and use the Railway internal service reference. Do not commit .env or secrets. Media requires a separate production S3-compatible provider. Calls/live streaming require an external WebRTC/SFU provider; paid gifts require a secure wallet/payment integration.
 
-The current Docker startup uses prisma db push as an initial prototype bootstrap. Before storing production data, use reviewed versioned migrations and backups. Full build, database integration and Railway deployment have not yet been verified.
+The Docker startup command runs the compiled API only; it does not run `prisma db push`. The CI workflow applies the Prisma schema only to its disposable CI MySQL database. For staging or production, use reviewed versioned migrations after confirming a verified backup and restore procedure. Do not run `prisma db push` against an existing environment. Full staging database integration and Railway deployment remain unverified until the database is online and a non-destructive migration plan is reviewed.
