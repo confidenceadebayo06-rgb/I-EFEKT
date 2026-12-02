@@ -379,7 +379,7 @@ app.post('/api/groups/:id/members/:userId/reject', { preHandler: auth }, async (
   const result = await prisma.groupMember.deleteMany({ where: { groupId: id, userId, status: 'PENDING' } });
   return result.count ? { rejected: true } : reply.code(404).send({ error: 'Pending membership not found.' });
 });
-app.get('/api/groups/:id/messages', { preHandler: auth }, async (req, reply) => { const id = (req.params as any).id; const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } }); if (!member) return reply.code(403).send({ error: 'Not a group member.' }); return { messages: await prisma.groupMessage.findMany({ where: { groupId: id }, orderBy: { createdAt: 'asc' }, take: 200 }) }; });
+app.get('/api/groups/:id/messages', { preHandler: auth }, async (req, reply) => { const id = (req.params as any).id; const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } }); if (!member || member.status !== 'ACTIVE') return reply.code(403).send({ error: 'An active group membership is required.' }); return { messages: await prisma.groupMessage.findMany({ where: { groupId: id }, orderBy: { createdAt: 'asc' }, take: 200 }) }; });
 app.post('/api/groups/:id/messages', { preHandler: auth }, async (req, reply) => { const id = (req.params as any).id; const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } }); if (!member) return reply.code(403).send({ error: 'Not a group member.' }); const body = String((req.body as any)?.body || '').trim(); if (!body || body.length > 4000) return reply.code(400).send({ error: 'Invalid message.' }); const m = await prisma.groupMessage.create({ data: { groupId: id, userId: req.user!.id, body } }); io.to(`group:${id}`).emit('group:message', m); return reply.code(201).send({ message: m }); });
 app.get('/api/calls/ice-config', { preHandler: auth }, async (req, reply) => {
   const query = req.query as { roomId?: string; scope?: string; role?: string };
@@ -389,7 +389,7 @@ app.get('/api/calls/ice-config', { preHandler: auth }, async (req, reply) => {
   const isMember = query.scope === 'conversation'
     ? await prisma.conversationMember.findUnique({ where: { conversationId_userId: { conversationId: query.roomId, userId: req.user!.id } } })
     : await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: query.roomId, userId: req.user!.id } } });
-  if (!isMember) return reply.code(403).send({ error: 'An active membership is required to obtain call network credentials.' });
+  if (!isMember || (query.scope === 'group' && (isMember as any).status !== 'ACTIVE')) return reply.code(403).send({ error: 'An active membership is required to obtain call network credentials.' });
   try {
     const config = await createIceServersForClient({ clientIp: req.ip, roomId: query.roomId, clientId: req.user!.id, role: query.role === 'receiver' ? 'receiver' : 'initiator' });
     return config;
@@ -414,7 +414,7 @@ app.post('/api/conversations/:id/calls', { preHandler: auth }, async (req, reply
 app.post('/api/groups/:id/calls', { preHandler: auth }, async (req, reply) => {
   const id = (req.params as any).id;
   const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
-  if (!member) return reply.code(403).send({ error: 'An active group membership is required to start or join a call.' });
+  if (!member || member.status !== 'ACTIVE') return reply.code(403).send({ error: 'An active group membership is required to start or join a call.' });
   const callId = randomUUID();
   try {
     const config = await createIceServersForClient({ clientIp: req.ip, roomId: id, clientId: req.user!.id });
@@ -516,7 +516,7 @@ const io = new SocketServer(app.server, { cors: { origin, credentials: true } })
 io.adapter(createAdapter(socketPubClient, socketSubClient));
 attachCallSignaling(io, prisma, limiterRedis);
 io.use((socket, next) => { try { const token = socket.handshake.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.split('=').slice(1).join('='); if (!token) return next(new Error('unauthorized')); const user = jwt.verify(decodeURIComponent(token), secret) as SessionUser; socket.data.user = user; next(); } catch { next(new Error('unauthorized')); } });
-io.on('connection', socket => { const user = socket.data.user as SessionUser; socket.join(`user:${user.id}`); socket.on('conversation:join', async (conversationId: string) => { const member = await prisma.conversationMember.findUnique({ where: { conversationId_userId: { conversationId, userId: user.id } } }); if (member) socket.join(`conversation:${conversationId}`); }); socket.on('group:join', async (groupId: string) => { const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId, userId: user.id } } }); if (member) socket.join(`group:${groupId}`); }); });
+io.on('connection', socket => { const user = socket.data.user as SessionUser; socket.join(`user:${user.id}`); socket.on('conversation:join', async (conversationId: string) => { const member = await prisma.conversationMember.findUnique({ where: { conversationId_userId: { conversationId, userId: user.id } } }); if (member) socket.join(`conversation:${conversationId}`); }); socket.on('group:join', async (groupId: string) => { const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId, userId: user.id } } }); if (member?.status === 'ACTIVE') socket.join(`group:${groupId}`); }); });
 
 app.setErrorHandler((error, _req, reply) => { app.log.error(error); reply.code(500).send({ error: process.env.NODE_ENV === 'production' ? 'An unexpected server error occurred.' : (error instanceof Error ? error.message : String(error)) }); });
 try { await app.listen({ port, host: '0.0.0.0' }); app.log.info(`I-EFEKT API listening on ${port}`); }
