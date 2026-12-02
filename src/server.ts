@@ -328,7 +328,7 @@ app.delete('/api/stories/:id', { preHandler: auth }, async (req, reply) => { con
 app.post('/api/groups', { preHandler: auth }, async (req, reply) => {
   const body = req.body as any;
   const name = String(body?.name || '').trim();
-  const memberIds = Array.isArray(body?.memberIds) ? body.memberIds.map(String) : [];
+  const memberIds: string[] = []; // Membership is granted only after an explicit invitation is accepted.
   const joinPolicy = ['OPEN', 'APPROVAL', 'INVITE_ONLY'].includes(body?.joinPolicy) ? body.joinPolicy : 'OPEN';
   const visibility = ['PUBLIC', 'PRIVATE'].includes(body?.visibility) ? body.visibility : 'PUBLIC';
   const maxMembers = Number.isInteger(body?.maxMembers) ? Math.min(5000, Math.max(2, body.maxMembers)) : 500;
@@ -361,6 +361,31 @@ app.post('/api/groups/:id/join', { preHandler: auth }, async (req, reply) => {
   await prisma.groupMember.create({ data: { groupId: id, userId: req.user!.id, status } });
   return reply.code(status === 'PENDING' ? 202 : 200).send({ joined: status === 'ACTIVE', status });
 });
+app.post('/api/groups/:id/invitations', { preHandler: auth }, async (req, reply) => {
+  const id = String((req.params as any).id);
+  const userId = String((req.body as any)?.userId || '');
+  if (!userId || userId === req.user!.id) return reply.code(400).send({ error: 'Choose another user to invite.' });
+  const group = await prisma.socialGroup.findUnique({ where: { id } });
+  const actor = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
+  if (!group || (group.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active group owners or moderators can invite members.' });
+  if (!await prisma.user.findUnique({ where: { id: userId }, select: { id: true } })) return reply.code(404).send({ error: 'User not found.' });
+  const existing = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId } } });
+  if (existing) return reply.code(409).send({ error: 'This user already has a membership or invitation.', status: existing.status });
+  const invitation = await prisma.groupMember.create({ data: { groupId: id, userId, status: 'INVITED', role: 'MEMBER' } });
+  return reply.code(201).send({ invited: true, status: invitation.status });
+});
+app.post('/api/groups/:id/invitations/respond', { preHandler: auth }, async (req, reply) => {
+  const id = String((req.params as any).id), accept = (req.body as any)?.accept === true;
+  const invitation = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
+  if (!invitation || invitation.status !== 'INVITED') return reply.code(404).send({ error: 'Invitation not found.' });
+  if (!accept) { await prisma.groupMember.delete({ where: { id: invitation.id } }); return { accepted: false, declined: true }; }
+  const group = await prisma.socialGroup.findUnique({ where: { id } });
+  if (!group) return reply.code(404).send({ error: 'Group not found.' });
+  const activeCount = await prisma.groupMember.count({ where: { groupId: id, status: 'ACTIVE' } });
+  if (activeCount >= group.maxMembers) return reply.code(409).send({ error: 'Group has reached its member limit.' });
+  const result = await prisma.groupMember.updateMany({ where: { id: invitation.id, status: 'INVITED' }, data: { status: 'ACTIVE', joinedAt: new Date() } });
+  return result.count ? { accepted: true, status: 'ACTIVE' } : reply.code(409).send({ error: 'Invitation has already been handled.' });
+});
 app.post('/api/groups/:id/members/:userId/approve', { preHandler: auth }, async (req, reply) => {
   const id = String((req.params as any).id), userId = String((req.params as any).userId);
   const group = await prisma.socialGroup.findUnique({ where: { id } });
@@ -380,7 +405,7 @@ app.post('/api/groups/:id/members/:userId/reject', { preHandler: auth }, async (
   return result.count ? { rejected: true } : reply.code(404).send({ error: 'Pending membership not found.' });
 });
 app.get('/api/groups/:id/messages', { preHandler: auth }, async (req, reply) => { const id = (req.params as any).id; const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } }); if (!member || member.status !== 'ACTIVE') return reply.code(403).send({ error: 'An active group membership is required.' }); return { messages: await prisma.groupMessage.findMany({ where: { groupId: id }, orderBy: { createdAt: 'asc' }, take: 200 }) }; });
-app.post('/api/groups/:id/messages', { preHandler: auth }, async (req, reply) => { const id = (req.params as any).id; const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } }); if (!member) return reply.code(403).send({ error: 'Not a group member.' }); const body = String((req.body as any)?.body || '').trim(); if (!body || body.length > 4000) return reply.code(400).send({ error: 'Invalid message.' }); const m = await prisma.groupMessage.create({ data: { groupId: id, userId: req.user!.id, body } }); io.to(`group:${id}`).emit('group:message', m); return reply.code(201).send({ message: m }); });
+app.post('/api/groups/:id/messages', { preHandler: auth }, async (req, reply) => { const id = (req.params as any).id; const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } }); if (!member || member.status !== 'ACTIVE') return reply.code(403).send({ error: 'An active group membership is required.' }); const body = String((req.body as any)?.body || '').trim(); if (!body || body.length > 4000) return reply.code(400).send({ error: 'Invalid message.' }); const m = await prisma.groupMessage.create({ data: { groupId: id, userId: req.user!.id, body } }); io.to(`group:${id}`).emit('group:message', m); return reply.code(201).send({ message: m }); });
 app.get('/api/calls/ice-config', { preHandler: auth }, async (req, reply) => {
   const query = req.query as { roomId?: string; scope?: string; role?: string };
   if (!query.roomId || !/^[A-Za-z0-9_-]{1,128}$/.test(query.roomId) || !['conversation', 'group'].includes(query.scope || '')) {
@@ -461,6 +486,31 @@ app.post('/api/communities/:id/join', { preHandler: auth }, async (req, reply) =
   await prisma.communityMember.create({ data: { communityId: id, userId: req.user!.id, status, ...(status === 'ACTIVE' ? { approvedAt: new Date() } : {}) } });
   return reply.code(status === 'PENDING' ? 202 : 200).send({ joined: status === 'ACTIVE', status });
 });
+app.post('/api/communities/:id/invitations', { preHandler: auth }, async (req, reply) => {
+  const id = String((req.params as any).id);
+  const userId = String((req.body as any)?.userId || '');
+  if (!userId || userId === req.user!.id) return reply.code(400).send({ error: 'Choose another user to invite.' });
+  const community = await prisma.community.findUnique({ where: { id } });
+  const actor = await prisma.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
+  if (!community || (community.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active community owners or moderators can invite members.' });
+  if (!await prisma.user.findUnique({ where: { id: userId }, select: { id: true } })) return reply.code(404).send({ error: 'User not found.' });
+  const existing = await prisma.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId } } });
+  if (existing) return reply.code(409).send({ error: 'This user already has a membership or invitation.', status: existing.status });
+  const invitation = await prisma.communityMember.create({ data: { communityId: id, userId, status: 'INVITED', role: 'MEMBER' } });
+  return reply.code(201).send({ invited: true, status: invitation.status });
+});
+app.post('/api/communities/:id/invitations/respond', { preHandler: auth }, async (req, reply) => {
+  const id = String((req.params as any).id), accept = (req.body as any)?.accept === true;
+  const invitation = await prisma.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
+  if (!invitation || invitation.status !== 'INVITED') return reply.code(404).send({ error: 'Invitation not found.' });
+  if (!accept) { await prisma.communityMember.delete({ where: { id: invitation.id } }); return { accepted: false, declined: true }; }
+  const community = await prisma.community.findUnique({ where: { id } });
+  if (!community) return reply.code(404).send({ error: 'Community not found.' });
+  const activeCount = await prisma.communityMember.count({ where: { communityId: id, status: 'ACTIVE' } });
+  if (activeCount >= community.maxMembers) return reply.code(409).send({ error: 'Community has reached its member limit.' });
+  const result = await prisma.communityMember.updateMany({ where: { id: invitation.id, status: 'INVITED' }, data: { status: 'ACTIVE', approvedAt: new Date() } });
+  return result.count ? { accepted: true, status: 'ACTIVE' } : reply.code(409).send({ error: 'Invitation has already been handled.' });
+});
 app.post('/api/communities/:id/members/:userId/approve', { preHandler: auth }, async (req, reply) => {
   const id = String((req.params as any).id), userId = String((req.params as any).userId);
   const community = await prisma.community.findUnique({ where: { id } });
@@ -478,6 +528,22 @@ app.post('/api/communities/:id/members/:userId/reject', { preHandler: auth }, as
   if (!community || (community.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active community owners or moderators can reject members.' });
   const result = await prisma.communityMember.deleteMany({ where: { communityId: id, userId, status: 'PENDING' } });
   return result.count ? { rejected: true } : reply.code(404).send({ error: 'Pending membership not found.' });
+});
+app.post('/api/communities/:id/assign-legacy-owner', { preHandler: auth }, async (req, reply) => {
+  const admins = (process.env.COMMUNITY_GOVERNANCE_ADMIN_USER_IDS || '').split(',').map(value => value.trim()).filter(Boolean);
+  if (!admins.includes(req.user!.id)) return reply.code(403).send({ error: 'Only a configured governance administrator can assign a legacy community owner.' });
+  const id = String((req.params as any).id), userId = String((req.body as any)?.userId || '');
+  if (!userId) return reply.code(400).send({ error: 'Choose the verified community owner account.' });
+  const community = await prisma.community.findUnique({ where: { id } });
+  if (!community) return reply.code(404).send({ error: 'Community not found.' });
+  if (community.ownerId) return reply.code(409).send({ error: 'This community already has an owner.' });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+  if (!user) return reply.code(404).send({ error: 'User not found.' });
+  await prisma.$transaction(async tx => {
+    await tx.community.update({ where: { id }, data: { ownerId: userId } });
+    await tx.communityMember.upsert({ where: { communityId_userId: { communityId: id, userId } }, create: { communityId: id, userId, role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() }, update: { role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() } });
+  });
+  return { assigned: true, ownerId: userId };
 });
 app.post('/api/communities/:id/leave', { preHandler: auth }, async (req) => { const id = String((req.params as any).id); await prisma.communityMember.deleteMany({ where: { communityId: id, userId: req.user!.id, role: { not: 'OWNER' } } }); return { joined: false }; });
 app.get('/api/challenges', { preHandler: auth }, async () => ({ challenges: await prisma.challenge.findMany({ include: { _count: { select: { entries: true } } }, orderBy: { startsAt: 'desc' } }) }));
