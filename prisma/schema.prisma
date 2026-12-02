@@ -161,7 +161,7 @@ model SocialGroup {
   description String @default("") @db.VarChar(1000)
   category String @default("GENERAL") @db.VarChar(40)
   purpose String @default("") @db.VarChar(1000)
-  rules String @default("") @db.Text
+  rules String @db.Text
   joinPolicy String @default("OPEN") @db.VarChar(20)
   visibility String @default("PUBLIC") @db.VarChar(20)
   maxMembers Int @default(500)
@@ -198,7 +198,7 @@ model Community {
   description String @default("") @db.VarChar(1000)
   category String @default("GENERAL") @db.VarChar(40)
   purpose String @default("") @db.VarChar(1000)
-  rules String @default("") @db.Text
+  rules String @db.Text
   joinPolicy String @default("OPEN") @db.VarChar(20)
   visibility String @default("PUBLIC") @db.VarChar(20)
   maxMembers Int @default(500)
