@@ -377,14 +377,20 @@ app.post('/api/groups/:id/invitations', { preHandler: auth }, async (req, reply)
   const id = String((req.params as any).id);
   const userId = String((req.body as any)?.userId || '');
   if (!userId || userId === req.user!.id) return reply.code(400).send({ error: 'Choose another user to invite.' });
-  const group = await prisma.socialGroup.findUnique({ where: { id } });
-  const actor = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
-  if (!group || (group.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active group owners or moderators can invite members.' });
   if (!await prisma.user.findUnique({ where: { id: userId }, select: { id: true } })) return reply.code(404).send({ error: 'User not found.' });
-  const existing = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId } } });
-  if (existing) return reply.code(409).send({ error: 'This user already has a membership or invitation.', status: existing.status });
-  const invitation = await prisma.groupMember.create({ data: { groupId: id, userId, status: 'INVITED', role: 'MEMBER' } });
-  return reply.code(201).send({ invited: true, status: invitation.status });
+  const outcome = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM SocialGroup WHERE id = ${id} FOR UPDATE`;
+    const group = await tx.socialGroup.findUnique({ where: { id } });
+    const actor = await tx.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
+    if (!group || (group.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return { kind: 'forbidden' as const };
+    const existing = await tx.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId } } });
+    if (existing) return { kind: 'exists' as const, status: existing.status };
+    const invitation = await tx.groupMember.create({ data: { groupId: id, userId, status: 'INVITED', role: 'MEMBER' } });
+    return { kind: 'invited' as const, status: invitation.status };
+  });
+  if (outcome.kind === 'forbidden') return reply.code(403).send({ error: 'Only active group owners or moderators can invite members.' });
+  if (outcome.kind === 'exists') return reply.code(409).send({ error: 'This user already has a membership or invitation.', status: outcome.status });
+  return reply.code(201).send({ invited: true, status: outcome.status });
 });
 app.post('/api/groups/:id/invitations/respond', { preHandler: auth }, async (req, reply) => {
   const id = String((req.params as any).id), accept = (req.body as any)?.accept === true;
@@ -538,14 +544,20 @@ app.post('/api/communities/:id/invitations', { preHandler: auth }, async (req, r
   const id = String((req.params as any).id);
   const userId = String((req.body as any)?.userId || '');
   if (!userId || userId === req.user!.id) return reply.code(400).send({ error: 'Choose another user to invite.' });
-  const community = await prisma.community.findUnique({ where: { id } });
-  const actor = await prisma.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
-  if (!community || (community.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return reply.code(403).send({ error: 'Only active community owners or moderators can invite members.' });
   if (!await prisma.user.findUnique({ where: { id: userId }, select: { id: true } })) return reply.code(404).send({ error: 'User not found.' });
-  const existing = await prisma.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId } } });
-  if (existing) return reply.code(409).send({ error: 'This user already has a membership or invitation.', status: existing.status });
-  const invitation = await prisma.communityMember.create({ data: { communityId: id, userId, status: 'INVITED', role: 'MEMBER' } });
-  return reply.code(201).send({ invited: true, status: invitation.status });
+  const outcome = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM Community WHERE id = ${id} FOR UPDATE`;
+    const community = await tx.community.findUnique({ where: { id } });
+    const actor = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
+    if (!community || (community.ownerId !== req.user!.id && !(actor?.status === 'ACTIVE' && ['OWNER', 'MODERATOR'].includes(actor.role)))) return { kind: 'forbidden' as const };
+    const existing = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId } } });
+    if (existing) return { kind: 'exists' as const, status: existing.status };
+    const invitation = await tx.communityMember.create({ data: { communityId: id, userId, status: 'INVITED', role: 'MEMBER' } });
+    return { kind: 'invited' as const, status: invitation.status };
+  });
+  if (outcome.kind === 'forbidden') return reply.code(403).send({ error: 'Only active community owners or moderators can invite members.' });
+  if (outcome.kind === 'exists') return reply.code(409).send({ error: 'This user already has a membership or invitation.', status: outcome.status });
+  return reply.code(201).send({ invited: true, status: outcome.status });
 });
 app.post('/api/communities/:id/invitations/respond', { preHandler: auth }, async (req, reply) => {
   const id = String((req.params as any).id), accept = (req.body as any)?.accept === true;
