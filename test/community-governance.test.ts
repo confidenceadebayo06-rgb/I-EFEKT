@@ -40,3 +40,9 @@ test('community and group join approval routes are registered', () => {
   assert.match(server, /\/api\/groups\/:id\/members\/:userId\/approve/);
   assert.match(server, /\/api\/groups\/:id\/members\/:userId\/reject/);
 });
+
+test('pending group members cannot use protected messaging and call channels', () => {
+  assert.match(server, /member\.status !== 'ACTIVE'/);
+  assert.match(server, /isMember as any\)\.status !== 'ACTIVE'/);
+  assert.match(server, /member\?\.status === 'ACTIVE'/);
+});
