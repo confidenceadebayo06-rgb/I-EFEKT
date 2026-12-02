@@ -53,7 +53,7 @@ test('invite-only and private spaces reject direct join requests', () => {
 });
 
 test('only active moderators can approve or reject memberships', () => {
-  assert.equal((server.match(/actor\?\.status === 'ACTIVE' && \['OWNER', 'MODERATOR'\]\.includes\(actor\.role\)/g) || []).length, 4);
+  assert.equal((server.match(/actor\?\.status === 'ACTIVE' && \['OWNER', 'MODERATOR'\]\.includes\(actor\.role\)/g) || []).length, 6);
 });
 
 test('invited members must accept before gaining group or community access', () => {
