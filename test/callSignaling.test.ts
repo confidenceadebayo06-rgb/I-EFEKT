@@ -322,7 +322,7 @@ test('receiver ICE credentials require a valid room scope and current membership
   assert.match(server, /const query = req\.query as \{ roomId\?: string; scope\?: string; role\?: string \}/);
   assert.match(server, /!\['conversation', 'group'\]\.includes\(query\.scope \|\| ''\)/);
   assert.match(server, /const isMember = query\.scope === 'conversation'[\s\S]*?prisma\.groupMember\.findUnique/);
-  assert.match(server, /if \(!isMember\) return reply\.code\(403\)/);
+  assert.match(server, /if \(!isMember \|\| \(query\.scope === 'group' && \(isMember as any\)\.status !== 'ACTIVE'\)\) return reply\.code\(403\)/);
   assert.match(html, /\/calls\/ice-config\?scope='\+encodeURIComponent\(scope\)\+'&roomId='/);
 });
 
