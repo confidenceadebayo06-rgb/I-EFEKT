@@ -46,3 +46,12 @@ test('pending group members cannot use protected messaging and call channels', (
   assert.match(server, /isMember as any\)\.status !== 'ACTIVE'/);
   assert.match(server, /member\?\.status === 'ACTIVE'/);
 });
+
+test('invite-only and private spaces reject direct join requests', () => {
+  assert.match(server, /group\.joinPolicy === 'INVITE_ONLY' \|\| group\.visibility === 'PRIVATE'/);
+  assert.match(server, /community\.joinPolicy === 'INVITE_ONLY' \|\| community\.visibility === 'PRIVATE'/);
+});
+
+test('only active moderators can approve or reject memberships', () => {
+  assert.equal((server.match(/actor\?\.status === 'ACTIVE' && \['OWNER', 'MODERATOR'\]\.includes\(actor\.role\)/g) || []).length, 4);
+});
