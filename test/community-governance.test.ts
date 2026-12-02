@@ -91,3 +91,11 @@ test('legacy owner assignment claims only an unowned community atomically', () =
   assert.match(server, /tx\.community\.updateMany\(\{ where: \{ id, ownerId: null \}/);
   assert.match(server, /if \(claimed\.count !== 1\) return false/);
 });
+
+
+test('private group and community listings expose spaces only to active members', () => {
+  assert.equal((server.match(/members: \{ some: \{ userId: req\.user!\.id, status: 'ACTIVE' \} \}/g) || []).length, 2);
+  assert.equal((server.match(/members: \{ some: \{ userId: req\.user!\.id, status: 'INVITED' \} \}/g) || []).length, 2);
+  assert.match(server, /\/api\/groups\/invitations/);
+  assert.match(server, /\/api\/communities\/invitations/);
+});
