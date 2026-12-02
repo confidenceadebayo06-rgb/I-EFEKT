@@ -23,4 +23,6 @@ COPY --from=build --chown=app:app /app/package.json ./package.json
 COPY --chown=app:app public ./public
 USER app
 EXPOSE 3000
-CMD ["node","dist/server.js"]
+# Compose the DATABASE_URL (including strict TiDB TLS) and resolve Render's
+# public origin before starting the API.
+CMD ["sh","./scripts/render-start.sh"]
