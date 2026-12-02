@@ -18,6 +18,7 @@ COPY --from=build --chown=app:app /app/node_modules ./node_modules
 COPY --from=build --chown=app:app /app/dist ./dist
 COPY --from=build --chown=app:app /app/build ./build
 COPY --from=build --chown=app:app /app/prisma ./prisma
+COPY --from=build --chown=app:app /app/scripts ./scripts
 COPY --from=build --chown=app:app /app/package.json ./package.json
 COPY --chown=app:app public ./public
 USER app
