@@ -344,9 +344,13 @@ app.post('/api/groups', { preHandler: auth }, async (req, reply) => {
   } });
   return reply.code(201).send({ group });
 });
+app.get('/api/groups/invitations', { preHandler: auth }, async (req) => ({ invitations: await prisma.socialGroup.findMany({
+  where: { members: { some: { userId: req.user!.id, status: 'INVITED' } } },
+  select: { id: true, name: true, description: true, category: true, visibility: true, createdAt: true }
+}) }));
 app.get('/api/groups', { preHandler: auth }, async (req) => ({ groups: await prisma.socialGroup.findMany({
-  where: { OR: [{ visibility: 'PUBLIC' }, { ownerId: req.user!.id }, { members: { some: { userId: req.user!.id } } }] },
-  include: { _count: { select: { members: { where: { status: 'ACTIVE' } } } }, members: { where: { userId: req.user!.id }, select: { status: true, role: true } } },
+  where: { OR: [{ visibility: 'PUBLIC' }, { ownerId: req.user!.id }, { members: { some: { userId: req.user!.id, status: 'ACTIVE' } } }] },
+  include: { _count: { select: { members: { where: { status: 'ACTIVE' } } } }, members: { where: { userId: req.user!.id, status: 'ACTIVE' }, select: { status: true, role: true } } },
   orderBy: { createdAt: 'desc' }
 }) }));
 app.post('/api/groups/:id/join', { preHandler: auth }, async (req, reply) => {
@@ -477,9 +481,13 @@ app.post('/api/groups/:id/calls', { preHandler: auth }, async (req, reply) => {
   }
 });
 
+app.get('/api/communities/invitations', { preHandler: auth }, async (req) => ({ invitations: await prisma.community.findMany({
+  where: { members: { some: { userId: req.user!.id, status: 'INVITED' } } },
+  select: { id: true, name: true, description: true, category: true, visibility: true, createdAt: true }
+}) }));
 app.get('/api/communities', { preHandler: auth }, async (req) => ({ communities: await prisma.community.findMany({
-  where: { OR: [{ visibility: 'PUBLIC' }, { ownerId: req.user!.id }, { members: { some: { userId: req.user!.id } } }] },
-  include: { _count: { select: { members: { where: { status: 'ACTIVE' } } } }, members: { where: { userId: req.user!.id }, select: { status: true, role: true } } },
+  where: { OR: [{ visibility: 'PUBLIC' }, { ownerId: req.user!.id }, { members: { some: { userId: req.user!.id, status: 'ACTIVE' } } }] },
+  include: { _count: { select: { members: { where: { status: 'ACTIVE' } } } }, members: { where: { userId: req.user!.id, status: 'ACTIVE' }, select: { status: true, role: true } } },
   orderBy: { name: 'asc' }
 }) }));
 app.post('/api/communities', { preHandler: auth }, async (req, reply) => {
