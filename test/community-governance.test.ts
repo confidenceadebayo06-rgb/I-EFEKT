@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const schema = readFileSync(new URL('../prisma/schema.prisma', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../prisma/migrations/20261202210000_community_group_governance/migration.sql', import.meta.url), 'utf8');
+const server = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
+
+test('community and group governance defaults preserve existing access', () => {
+  for (const model of ['Community', 'SocialGroup']) {
+    const start = schema.indexOf(`model ${model} {`);
+    assert.notEqual(start, -1, `${model} model exists`);
+    const end = schema.indexOf('\n}', start);
+    const block = schema.slice(start, end);
+    assert.match(block, /joinPolicy String @default\("OPEN"\)/);
+    assert.match(block, /visibility String @default\("PUBLIC"\)/);
+    assert.match(block, /maxMembers Int @default\(500\)/);
+  }
+});
+
+test('existing membership records default to active', () => {
+  for (const model of ['CommunityMember', 'GroupMember']) {
+    const start = schema.indexOf(`model ${model} {`);
+    const end = schema.indexOf('\n}', start);
+    assert.match(schema.slice(start, end), /status String @default\("ACTIVE"\)/);
+  }
+});
+
+test('migration is additive and preserves existing membership data', () => {
+  assert.match(migration, /ALTER TABLE `Community`/);
+  assert.match(migration, /ALTER TABLE `SocialGroup`/);
+  assert.match(migration, /UPDATE `GroupMember` gm[\s\S]*SET gm.`role` = 'OWNER'/);
+  assert.doesNotMatch(migration, /\bDROP\s+(TABLE|COLUMN)\b/i);
+  assert.doesNotMatch(migration, /DELETE\s+FROM\b/i);
+});
+
+test('community and group join approval routes are registered', () => {
+  assert.match(server, /\/api\/communities\/:id\/members\/:userId\/approve/);
+  assert.match(server, /\/api\/communities\/:id\/members\/:userId\/reject/);
+  assert.match(server, /\/api\/groups\/:id\/members\/:userId\/approve/);
+  assert.match(server, /\/api\/groups\/:id\/members\/:userId\/reject/);
+});
