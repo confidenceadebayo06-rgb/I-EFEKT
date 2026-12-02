@@ -74,7 +74,7 @@ test('legacy community ownership assignment is restricted to configured administ
 });
 
 test('membership capacity checks serialize concurrent group and community changes', () => {
-  assert.equal((server.match(/SELECT id FROM SocialGroup WHERE id = \$\{id\} FOR UPDATE/g) || []).length, 3);
+  assert.equal((server.match(/SELECT id FROM SocialGroup WHERE id = \$\{id\} FOR UPDATE/g) || []).length, 4);
   assert.equal((server.match(/SELECT id FROM Community WHERE id = \$\{id\} FOR UPDATE/g) || []).length, 3);
   assert.equal((server.match(/prisma\.\$transaction\(async tx =>/g) || []).length >= 6, true);
   assert.match(server, /tx\.groupMember\.count\(\{ where: \{ groupId: id, status: 'ACTIVE' \} \}\)/);
