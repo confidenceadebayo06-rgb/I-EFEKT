@@ -158,8 +158,16 @@ model Story {
 model SocialGroup {
   id String @id @default(cuid())
   name String @db.VarChar(80)
+  description String @default("") @db.VarChar(1000)
+  category String @default("GENERAL") @db.VarChar(40)
+  purpose String @default("") @db.VarChar(1000)
+  rules String @default("") @db.Text
+  joinPolicy String @default("OPEN") @db.VarChar(20)
+  visibility String @default("PUBLIC") @db.VarChar(20)
+  maxMembers Int @default(500)
   ownerId String
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   members GroupMember[]
   messages GroupMessage[]
 }
@@ -167,6 +175,9 @@ model GroupMember {
   id String @id @default(cuid())
   groupId String
   userId String
+  role String @default("MEMBER") @db.VarChar(20)
+  status String @default("ACTIVE") @db.VarChar(20)
+  joinedAt DateTime @default(now())
   group SocialGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([groupId, userId])
@@ -185,12 +196,25 @@ model Community {
   id String @id @default(cuid())
   name String @unique
   description String @default("") @db.VarChar(1000)
+  category String @default("GENERAL") @db.VarChar(40)
+  purpose String @default("") @db.VarChar(1000)
+  rules String @default("") @db.Text
+  joinPolicy String @default("OPEN") @db.VarChar(20)
+  visibility String @default("PUBLIC") @db.VarChar(20)
+  maxMembers Int @default(500)
+  ownerId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   members CommunityMember[]
 }
 model CommunityMember {
   id String @id @default(cuid())
   communityId String
   userId String
+  role String @default("MEMBER") @db.VarChar(20)
+  status String @default("ACTIVE") @db.VarChar(20)
+  requestedAt DateTime @default(now())
+  approvedAt DateTime?
   community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([communityId, userId])
