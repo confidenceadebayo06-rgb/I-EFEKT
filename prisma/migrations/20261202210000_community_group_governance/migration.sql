@@ -43,3 +43,12 @@ UPDATE `GroupMember` gm
 JOIN `SocialGroup` sg ON sg.`id` = gm.`groupId`
 SET gm.`role` = 'OWNER'
 WHERE gm.`userId` = sg.`ownerId`;
+
+-- Backfill a missing active OWNER membership for legacy groups when the owner account exists.
+-- Orphan ownerId values are deliberately skipped for manual review rather than violating the User foreign key.
+INSERT INTO `GroupMember` (`id`, `groupId`, `userId`, `role`, `status`, `joinedAt`)
+SELECT CONCAT('legacy-owner-', REPLACE(UUID(), '-', '')), sg.`id`, sg.`ownerId`, 'OWNER', 'ACTIVE', sg.`createdAt`
+FROM `SocialGroup` sg
+INNER JOIN `User` ownerUser ON ownerUser.`id` = sg.`ownerId`
+LEFT JOIN `GroupMember` gm ON gm.`groupId` = sg.`id` AND gm.`userId` = sg.`ownerId`
+WHERE gm.`id` IS NULL;
