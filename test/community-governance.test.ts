@@ -188,7 +188,7 @@ test('ownership transfers lock both accounts in deterministic order before locki
   const communityTransfer = server.slice(server.indexOf("app.post('/api/communities/:id/transfer-ownership'"), server.indexOf("app.post('/api/communities/:id/leave'"));
   for (const route of [groupTransfer, communityTransfer]) {
     const accountLock = route.indexOf('const lockIds = [req.user!.id, userId].sort()');
-    const parentLock = route.indexOf('FOR UPDATE');
+    const parentLock = route.indexOf('WHERE id = ${id} FOR UPDATE');
     assert.ok(accountLock >= 0 && parentLock > accountLock);
     assert.match(route, /SELECT id FROM User WHERE id = \\$\\{lockId\\} FOR UPDATE/);
   }
