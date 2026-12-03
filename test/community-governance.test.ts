@@ -132,7 +132,7 @@ test('invitation permissions are revalidated inside the locked transaction', () 
 
 test('account deletion is blocked while the user owns groups or communities', () => {
   const route = server.slice(server.indexOf("app.delete('/api/me'"), server.indexOf("app.get('/api/me/export'"));
-  assert.match(route, /prisma\.socialGroup\.count\(\{ where: \{ ownerId: req\.user!\.id \} \}\)/);
+  assert.match(route, /tx\.socialGroup\.count\(\{ where: \{ ownerId: req\.user!\.id \} \}\)/);
   assert.match(route, /tx\.community\.count\(\{ where: \{ ownerId: req\.user!\.id \} \}\)/);
   assert.match(route, /tx\.creatorTip\.count\(\{ where: \{ senderId: req\.user!\.id \} \}\)/);
   assert.match(route, /tx\.creatorTip\.count\(\{ where: \{ creatorId: req\.user!\.id \} \}\)/);
