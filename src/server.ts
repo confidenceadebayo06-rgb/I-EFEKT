@@ -599,7 +599,11 @@ app.post('/api/communities', { preHandler: auth }, async (req, reply) => {
       } });
     });
     return reply.code(201).send({ community });
-  } catch { return reply.code(409).send({ error: 'A community with that name already exists.' }); }
+  } catch (error) {
+    if ((error as any)?.code === 'P2002') return reply.code(409).send({ error: 'A community with that name already exists.' });
+    req.log.error({ err: error }, 'Could not create community.');
+    return reply.code(500).send({ error: 'Could not create community. Please try again.' });
+  }
 });
 app.post('/api/communities/:id/join', { preHandler: auth }, async (req, reply) => {
   const id = String((req.params as any).id);
