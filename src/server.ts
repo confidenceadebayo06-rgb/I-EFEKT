@@ -196,7 +196,31 @@ app.patch('/api/me/profile', { preHandler: auth }, async (req, reply) => {
   const data: any = { ...p.data }; if (data.handle) data.handle = data.handle.toLowerCase(); if (data.avatarAssetId) { const asset = await prisma.mediaAsset.findFirst({ where: { id: data.avatarAssetId, userId: req.user!.id, status: 'uploaded' } }); if (!asset) return reply.code(400).send({ error: 'Media asset is not ready.' }); data.avatarUrl = `${process.env.S3_PUBLIC_URL || ''}/${asset.objectKey}`; delete data.avatarAssetId; }
   const user = await prisma.user.update({ where: { id: req.user!.id }, data }); return { user: { handle: user.handle, display_name: user.displayName, bio: user.bio, avatar_url: user.avatarUrl } };
 });
-app.delete('/api/me', { preHandler: auth }, async (req, reply) => { if ((req.body as any)?.confirm !== 'DELETE MY ACCOUNT') return reply.code(400).send({ error: 'Account deletion confirmation is required.' }); await prisma.user.delete({ where: { id: req.user!.id } }); reply.clearCookie(cookieName, { path: '/' }); return { ok: true }; });
+app.delete('/api/me', { preHandler: auth }, async (req, reply) => {
+  if ((req.body as any)?.confirm !== 'DELETE MY ACCOUNT') return reply.code(400).send({ error: 'Account deletion confirmation is required.' });
+  const deletion = await prisma.$transaction(async tx => {
+    // Serialize account deletion against creation and ownership transfers.
+    await tx.$queryRaw`SELECT id FROM User WHERE id = ${req.user!.id} FOR UPDATE`;
+    // Then lock every currently owned parent row.
+    await tx.$queryRaw`SELECT id FROM SocialGroup WHERE ownerId = ${req.user!.id} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM Community WHERE ownerId = ${req.user!.id} FOR UPDATE`;
+    const [ownedGroups, ownedCommunities, sentTips, receivedTips] = await Promise.all([
+      tx.socialGroup.count({ where: { ownerId: req.user!.id } }),
+      tx.community.count({ where: { ownerId: req.user!.id } }),
+      tx.creatorTip.count({ where: { senderId: req.user!.id } }),
+      tx.creatorTip.count({ where: { creatorId: req.user!.id } })
+    ]);
+    // Tip records intentionally have restrictive user relations; preserve their financial/audit history.
+    if (ownedGroups || ownedCommunities || sentTips || receivedTips) {
+      return { blocked: true as const, ownedGroups, ownedCommunities, sentTips, receivedTips };
+    }
+    await tx.user.delete({ where: { id: req.user!.id } });
+    return { blocked: false as const };
+  });
+  if (deletion.blocked) return reply.code(409).send({ error: 'Resolve owned groups/communities and outstanding tip-history retention before deleting this account.', ownedGroups: deletion.ownedGroups, ownedCommunities: deletion.ownedCommunities, sentTips: deletion.sentTips, receivedTips: deletion.receivedTips });
+  reply.clearCookie(cookieName, { path: '/' });
+  return { ok: true };
+});
 app.get('/api/me/export', { preHandler: auth }, async (req) => { const user = await prisma.user.findUnique({ where: { id: req.user!.id }, include: { posts: true, memberships: { include: { conversation: { include: { messages: true } } } }, preferences: true, stories: true } }); return { exportedAt: new Date().toISOString(), account: user }; });
 app.get('/api/preferences', { preHandler: auth }, async (req) => { const p = await prisma.preference.findUnique({ where: { userId: req.user!.id } }); return { enabled: p?.enabled ?? false, preferences: p?.preferences ?? {} }; });
 app.put('/api/preferences', { preHandler: auth }, async (req) => { const body = req.body as any; const p = await prisma.preference.upsert({ where: { userId: req.user!.id }, create: { userId: req.user!.id, enabled: !!body.enabled, preferences: body.preferences || {} }, update: { enabled: !!body.enabled, preferences: body.preferences || {} } }); return { enabled: p.enabled, preferences: p.preferences }; });
@@ -335,13 +359,16 @@ app.post('/api/groups', { preHandler: auth }, async (req, reply) => {
   if (!name || name.length > 80) return reply.code(400).send({ error: 'Group name is required.' });
   const ids = [...new Set([req.user!.id, ...memberIds])];
   if (ids.length > maxMembers) return reply.code(400).send({ error: 'The selected members exceed this group capacity.' });
-  const group = await prisma.socialGroup.create({ data: {
-    name, description: String(body?.description || '').slice(0, 1000),
-    category: String(body?.category || 'GENERAL').slice(0, 40),
-    purpose: String(body?.purpose || '').slice(0, 1000), rules: String(body?.rules || '').slice(0, 10000),
-    joinPolicy, visibility, maxMembers, ownerId: req.user!.id,
-    members: { create: ids.map(userId => ({ userId, role: userId === req.user!.id ? 'OWNER' : 'MEMBER', status: 'ACTIVE' })) }
-  } });
+  const group = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM User WHERE id = ${req.user!.id} FOR UPDATE`;
+    return tx.socialGroup.create({ data: {
+      name, description: String(body?.description || '').slice(0, 1000),
+      category: String(body?.category || 'GENERAL').slice(0, 40),
+      purpose: String(body?.purpose || '').slice(0, 1000), rules: String(body?.rules || '').slice(0, 10000),
+      joinPolicy, visibility, maxMembers, ownerId: req.user!.id,
+      members: { create: ids.map(userId => ({ userId, role: userId === req.user!.id ? 'OWNER' : 'MEMBER', status: 'ACTIVE' })) }
+    } });
+  });
   return reply.code(201).send({ group });
 });
 app.get('/api/groups/invitations', { preHandler: auth }, async (req) => ({ invitations: await prisma.socialGroup.findMany({
@@ -447,6 +474,57 @@ app.post('/api/groups/:id/members/:userId/reject', { preHandler: auth }, async (
   if (outcome === 'forbidden') return reply.code(403).send({ error: 'Only active group owners or moderators can reject members.' });
   return outcome === 'rejected' ? { rejected: true } : reply.code(404).send({ error: 'Pending membership not found.' });
 });
+app.post('/api/groups/:id/transfer-ownership', { preHandler: auth }, async (req, reply) => {
+  const id = String((req.params as any).id);
+  const userId = String((req.body as any)?.userId || '');
+  if (!userId || userId === req.user!.id) return reply.code(400).send({ error: 'Choose another active group member as the new owner.' });
+  const outcome = await prisma.$transaction(async tx => {
+    // Acquire both account locks in deterministic order before the group lock.
+    // Account deletion uses the same User-then-parent order, avoiding lock-order inversion.
+    const lockIds = [req.user!.id, userId].sort();
+    for (const lockId of lockIds) {
+      const lockedUser = await tx.$queryRaw`SELECT id FROM User WHERE id = ${lockId} FOR UPDATE`;
+      if ((!Array.isArray(lockedUser) || lockedUser.length === 0) && lockId === req.user!.id) return 'forbidden' as const;
+      if ((!Array.isArray(lockedUser) || lockedUser.length === 0) && lockId === userId) return 'target-not-active' as const;
+    }
+    await tx.$queryRaw`SELECT id FROM SocialGroup WHERE id = ${id} FOR UPDATE`;
+    const group = await tx.socialGroup.findUnique({ where: { id } });
+    if (!group) return 'missing' as const;
+    const actor = await tx.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
+    if (group.ownerId !== req.user!.id || (actor && (actor.status !== 'ACTIVE' || actor.role !== 'OWNER'))) return 'forbidden' as const;
+    const target = await tx.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId } } });
+    if (!target || target.status !== 'ACTIVE') return 'target-not-active' as const;
+    // Repair a missing legacy owner membership within the same transaction.
+    await tx.groupMember.upsert({
+      where: { groupId_userId: { groupId: id, userId: req.user!.id } },
+      create: { groupId: id, userId: req.user!.id, role: 'OWNER', status: 'ACTIVE' },
+      update: { role: 'OWNER', status: 'ACTIVE' }
+    });
+    await tx.groupMember.updateMany({ where: { groupId: id, userId: req.user!.id }, data: { role: 'MEMBER' } });
+    await tx.groupMember.update({ where: { groupId_userId: { groupId: id, userId } }, data: { role: 'OWNER' } });
+    await tx.socialGroup.update({ where: { id }, data: { ownerId: userId } });
+    return 'transferred' as const;
+  });
+  if (outcome === 'missing') return reply.code(404).send({ error: 'Group not found.' });
+  if (outcome === 'forbidden') return reply.code(403).send({ error: 'Only the current group owner can transfer ownership.' });
+  if (outcome === 'target-not-active') return reply.code(400).send({ error: 'The new owner must already be an active group member.' });
+  return { transferred: true, ownerId: userId };
+});
+app.post('/api/groups/:id/leave', { preHandler: auth }, async (req, reply) => {
+  const id = String((req.params as any).id);
+  const outcome = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM SocialGroup WHERE id = ${id} FOR UPDATE`;
+    const group = await tx.socialGroup.findUnique({ where: { id } });
+    if (!group) return 'missing' as const;
+    const member = await tx.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } });
+    if (group.ownerId === req.user!.id || member?.role === 'OWNER') return 'owner' as const;
+    const result = await tx.groupMember.deleteMany({ where: { groupId: id, userId: req.user!.id } });
+    return result.count ? 'left' as const : 'not-member' as const;
+  });
+  if (outcome === 'missing' || outcome === 'not-member') return reply.code(404).send({ error: 'Group membership not found.' });
+  if (outcome === 'owner') return reply.code(409).send({ error: 'Transfer group ownership before leaving.' });
+  return { joined: false };
+});
 app.get('/api/groups/:id/messages', { preHandler: auth }, async (req, reply) => { const id = (req.params as any).id; const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } }); if (!member || member.status !== 'ACTIVE') return reply.code(403).send({ error: 'An active group membership is required.' }); return { messages: await prisma.groupMessage.findMany({ where: { groupId: id }, orderBy: { createdAt: 'asc' }, take: 200 }) }; });
 app.post('/api/groups/:id/messages', { preHandler: auth }, async (req, reply) => { const id = (req.params as any).id; const member = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId: req.user!.id } } }); if (!member || member.status !== 'ACTIVE') return reply.code(403).send({ error: 'An active group membership is required.' }); const body = String((req.body as any)?.body || '').trim(); if (!body || body.length > 4000) return reply.code(400).send({ error: 'Invalid message.' }); const m = await prisma.groupMessage.create({ data: { groupId: id, userId: req.user!.id, body } }); io.to(`group:${id}`).emit('group:message', m); return reply.code(201).send({ message: m }); });
 app.get('/api/calls/ice-config', { preHandler: auth }, async (req, reply) => {
@@ -510,15 +588,22 @@ app.post('/api/communities', { preHandler: auth }, async (req, reply) => {
   const maxMembers = Number.isInteger(body?.maxMembers) ? Math.min(5000, Math.max(2, body.maxMembers)) : 500;
   if (!name || name.length > 100) return reply.code(400).send({ error: 'Community name is required.' });
   try {
-    const community = await prisma.community.create({ data: {
-      name, description: String(body?.description || '').slice(0, 1000),
-      category: String(body?.category || 'GENERAL').slice(0, 40),
-      purpose: String(body?.purpose || '').slice(0, 1000), rules: String(body?.rules || '').slice(0, 10000),
-      joinPolicy, visibility, maxMembers, ownerId: req.user!.id,
-      members: { create: { userId: req.user!.id, role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() } }
-    } });
+    const community = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM User WHERE id = ${req.user!.id} FOR UPDATE`;
+      return tx.community.create({ data: {
+        name, description: String(body?.description || '').slice(0, 1000),
+        category: String(body?.category || 'GENERAL').slice(0, 40),
+        purpose: String(body?.purpose || '').slice(0, 1000), rules: String(body?.rules || '').slice(0, 10000),
+        joinPolicy, visibility, maxMembers, ownerId: req.user!.id,
+        members: { create: { userId: req.user!.id, role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() } }
+      } });
+    });
     return reply.code(201).send({ community });
-  } catch { return reply.code(409).send({ error: 'A community with that name already exists.' }); }
+  } catch (error) {
+    if ((error as any)?.code === 'P2002') return reply.code(409).send({ error: 'A community with that name already exists.' });
+    req.log.error({ err: error }, 'Could not create community.');
+    return reply.code(500).send({ error: 'Could not create community. Please try again.' });
+  }
 });
 app.post('/api/communities/:id/join', { preHandler: auth }, async (req, reply) => {
   const id = String((req.params as any).id);
@@ -633,7 +718,57 @@ app.post('/api/communities/:id/assign-legacy-owner', { preHandler: auth }, async
   if (!assigned) return reply.code(409).send({ error: 'This community already has an owner.' });
   return { assigned: true, ownerId: userId };
 });
-app.post('/api/communities/:id/leave', { preHandler: auth }, async (req) => { const id = String((req.params as any).id); await prisma.communityMember.deleteMany({ where: { communityId: id, userId: req.user!.id, role: { not: 'OWNER' } } }); return { joined: false }; });
+app.post('/api/communities/:id/transfer-ownership', { preHandler: auth }, async (req, reply) => {
+  const id = String((req.params as any).id);
+  const userId = String((req.body as any)?.userId || '');
+  if (!userId || userId === req.user!.id) return reply.code(400).send({ error: 'Choose another active community member as the new owner.' });
+  const outcome = await prisma.$transaction(async tx => {
+    // Acquire both account locks in deterministic order before the community lock.
+    // Account deletion uses the same User-then-parent order, avoiding lock-order inversion.
+    const lockIds = [req.user!.id, userId].sort();
+    for (const lockId of lockIds) {
+      const lockedUser = await tx.$queryRaw`SELECT id FROM User WHERE id = ${lockId} FOR UPDATE`;
+      if ((!Array.isArray(lockedUser) || lockedUser.length === 0) && lockId === req.user!.id) return 'forbidden' as const;
+      if ((!Array.isArray(lockedUser) || lockedUser.length === 0) && lockId === userId) return 'target-not-active' as const;
+    }
+    await tx.$queryRaw`SELECT id FROM Community WHERE id = ${id} FOR UPDATE`;
+    const community = await tx.community.findUnique({ where: { id } });
+    if (!community) return 'missing' as const;
+    const actor = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
+    if (community.ownerId !== req.user!.id || (actor && (actor.status !== 'ACTIVE' || actor.role !== 'OWNER'))) return 'forbidden' as const;
+    const target = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId } } });
+    if (!target || target.status !== 'ACTIVE') return 'target-not-active' as const;
+    // Repair a missing legacy owner membership within the same transaction.
+    await tx.communityMember.upsert({
+      where: { communityId_userId: { communityId: id, userId: req.user!.id } },
+      create: { communityId: id, userId: req.user!.id, role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() },
+      update: { role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() }
+    });
+    await tx.communityMember.updateMany({ where: { communityId: id, userId: req.user!.id }, data: { role: 'MEMBER' } });
+    await tx.communityMember.update({ where: { communityId_userId: { communityId: id, userId } }, data: { role: 'OWNER' } });
+    await tx.community.update({ where: { id }, data: { ownerId: userId } });
+    return 'transferred' as const;
+  });
+  if (outcome === 'missing') return reply.code(404).send({ error: 'Community not found.' });
+  if (outcome === 'forbidden') return reply.code(403).send({ error: 'Only the current community owner can transfer ownership.' });
+  if (outcome === 'target-not-active') return reply.code(400).send({ error: 'The new owner must already be an active community member.' });
+  return { transferred: true, ownerId: userId };
+});
+app.post('/api/communities/:id/leave', { preHandler: auth }, async (req, reply) => {
+  const id = String((req.params as any).id);
+  const outcome = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM Community WHERE id = ${id} FOR UPDATE`;
+    const community = await tx.community.findUnique({ where: { id } });
+    if (!community) return 'missing' as const;
+    const member = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
+    if (community.ownerId === req.user!.id || member?.role === 'OWNER') return 'owner' as const;
+    const result = await tx.communityMember.deleteMany({ where: { communityId: id, userId: req.user!.id } });
+    return result.count ? 'left' as const : 'not-member' as const;
+  });
+  if (outcome === 'missing' || outcome === 'not-member') return reply.code(404).send({ error: 'Community membership not found.' });
+  if (outcome === 'owner') return reply.code(409).send({ error: 'Transfer community ownership before leaving.' });
+  return { joined: false };
+});
 app.get('/api/challenges', { preHandler: auth }, async () => ({ challenges: await prisma.challenge.findMany({ include: { _count: { select: { entries: true } } }, orderBy: { startsAt: 'desc' } }) }));
 app.post('/api/challenges/:id/join', { preHandler: auth }, async (req, reply) => { try { await prisma.challengeEntry.create({ data: { challengeId: (req.params as any).id, userId: req.user!.id } }); } catch { return reply.code(409).send({ error: 'Already joined or challenge unavailable.' }); } return { joined: true }; });
 app.post('/api/fan-connect/questions', { preHandler: auth }, async (req, reply) => { const p = z.object({ creatorHandle: z.string().min(2).optional(), question: z.string().min(3).max(1000).optional(), text: z.string().min(3).max(1000).optional() }).refine(v => !!(v.question || v.text), 'Question is required.').safeParse(req.body); if (!p.success) return reply.code(400).send({ error: 'Invalid question.' }); const q = await prisma.fanQuestion.create({ data: { userId: req.user!.id, creatorHandle: (p.data.creatorHandle || req.user!.handle).replace(/^@/, ''), question: p.data.question || p.data.text! } }); return reply.code(201).send({ question: q }); });

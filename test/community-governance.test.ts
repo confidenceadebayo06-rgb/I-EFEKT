@@ -81,8 +81,8 @@ test('legacy community ownership assignment is restricted to configured administ
 });
 
 test('membership capacity checks serialize concurrent group and community changes', () => {
-  assert.equal((server.match(/SELECT id FROM SocialGroup WHERE id = \$\{id\} FOR UPDATE/g) || []).length, 5);
-  assert.equal((server.match(/SELECT id FROM Community WHERE id = \$\{id\} FOR UPDATE/g) || []).length, 5);
+  assert.equal((server.match(/SELECT id FROM SocialGroup WHERE id = \$\{id\} FOR UPDATE/g) || []).length >= 5, true);
+  assert.equal((server.match(/SELECT id FROM Community WHERE id = \$\{id\} FOR UPDATE/g) || []).length >= 5, true);
   assert.equal((server.match(/prisma\.\$transaction\(async tx =>/g) || []).length >= 6, true);
   assert.match(server, /tx\.groupMember\.count\(\{ where: \{ groupId: id, status: 'ACTIVE' \} \}\)/);
   assert.match(server, /tx\.communityMember\.count\(\{ where: \{ communityId: id, status: 'ACTIVE' \} \}\)/);
@@ -127,4 +127,85 @@ test('invitation permissions are revalidated inside the locked transaction', () 
   assert.match(communityInvite, /prisma\.\$transaction\(async tx =>/);
   assert.match(communityInvite, /SELECT id FROM Community WHERE id = \$\{id\} FOR UPDATE/);
   assert.match(communityInvite, /tx\.communityMember\.findUnique/);
+});
+
+
+test('account deletion is blocked while the user owns groups or communities', () => {
+  const route = server.slice(server.indexOf("app.delete('/api/me'"), server.indexOf("app.get('/api/me/export'"));
+  assert.match(route, /tx\.socialGroup\.count\(\{ where: \{ ownerId: req\.user!\.id \} \}\)/);
+  assert.match(route, /tx\.community\.count\(\{ where: \{ ownerId: req\.user!\.id \} \}\)/);
+  assert.match(route, /tx\.creatorTip\.count\(\{ where: \{ senderId: req\.user!\.id \} \}\)/);
+  assert.match(route, /tx\.creatorTip\.count\(\{ where: \{ creatorId: req\.user!\.id \} \}\)/);
+  assert.match(route, /outstanding tip-history retention/);
+});
+
+test('group and community ownership transfers require the current owner and an active target', () => {
+  assert.match(server, /\/api\/groups\/:id\/transfer-ownership/);
+  assert.match(server, /\/api\/communities\/:id\/transfer-ownership/);
+  assert.match(server, /target\.status !== 'ACTIVE'/);
+  assert.match(server, /group\.ownerId !== req\.user!\.id/);
+  assert.match(server, /community\.ownerId !== req\.user!\.id/);
+});
+
+test('group and community owners cannot leave before transferring ownership', () => {
+  assert.match(server, /\/api\/groups\/:id\/leave/);
+  assert.match(server, /\/api\/communities\/:id\/leave/);
+  assert.match(server, /Transfer group ownership before leaving/);
+  assert.match(server, /Transfer community ownership before leaving/);
+});
+
+
+test('account deletion locks owned spaces before checking ownership', () => {
+  const route = server.slice(server.indexOf("app.delete('/api/me'"), server.indexOf("app.get('/api/me/export'"));
+  assert.match(route, /prisma\.\$transaction\(async tx =>/);
+    assert.ok(route.includes('SELECT id FROM User WHERE id = ${req.user!.id} FOR UPDATE'));
+  assert.match(route, /SELECT id FROM SocialGroup WHERE ownerId = \$\{req\.user!\.id\} FOR UPDATE/);
+  assert.match(route, /SELECT id FROM Community WHERE ownerId = \$\{req\.user!\.id\} FOR UPDATE/);
+  assert.match(route, /tx\.user\.delete/);
+});
+
+test('ownership transfer repairs a missing legacy owner membership atomically', () => {
+  assert.match(server, /tx\.groupMember\.upsert\(/);
+  assert.match(server, /tx\.communityMember\.upsert\(/);
+  assert.match(server, /Repair a missing legacy owner membership/);
+});
+
+
+test('group and community creation serialize against account deletion', () => {
+  const groupCreate = server.slice(server.indexOf("app.post('/api/groups'"), server.indexOf("app.get('/api/groups/invitations'"));
+  const communityCreate = server.slice(server.indexOf("app.post('/api/communities'"), server.indexOf("app.post('/api/communities/:id/join'"));
+  assert.match(groupCreate, /SELECT id FROM User WHERE id = \$\{req\.user!\.id\} FOR UPDATE/);
+  assert.match(communityCreate, /SELECT id FROM User WHERE id = \$\{req\.user!\.id\} FOR UPDATE/);
+});
+
+test('ownership transfers lock the recipient account against concurrent deletion', () => {
+  for (const [start, end] of [
+    ["app.post('/api/groups/:id/transfer-ownership'", "app.post('/api/groups/:id/leave'"],
+    ["app.post('/api/communities/:id/transfer-ownership'", "app.post('/api/communities/:id/leave'"]
+  ]) {
+    const route = server.slice(server.indexOf(start), server.indexOf(end));
+    assert.ok(route.includes('const lockIds = [req.user!.id, userId].sort()'));
+    assert.ok(route.includes('SELECT id FROM User WHERE id = ${lockId} FOR UPDATE'));
+    assert.equal(route.split('SELECT id FROM User WHERE id = ${lockId} FOR UPDATE').length - 1, 1);
+  }
+});
+
+
+test('ownership transfers lock both accounts in deterministic order before locking the parent space', () => {
+  const groupTransfer = server.slice(server.indexOf("app.post('/api/groups/:id/transfer-ownership'"), server.indexOf("app.post('/api/groups/:id/leave'"));
+  const communityTransfer = server.slice(server.indexOf("app.post('/api/communities/:id/transfer-ownership'"), server.indexOf("app.post('/api/communities/:id/leave'"));
+  for (const route of [groupTransfer, communityTransfer]) {
+    const accountLock = route.indexOf('const lockIds = [req.user!.id, userId].sort()');
+    const parentLock = route.indexOf('WHERE id = ${id} FOR UPDATE');
+    assert.ok(accountLock >= 0 && parentLock > accountLock);
+    assert.ok(route.includes('SELECT id FROM User WHERE id = ${lockId} FOR UPDATE'));
+  }
+});
+
+
+test('community creation only reports duplicate-name conflicts for unique violations', () => {
+  const route = server.slice(server.indexOf("app.post('/api/communities'"), server.indexOf("app.post('/api/communities/:id/join'"));
+  assert.match(route, /\(error as any\)\?\.code === 'P2002'/);
+  assert.match(route, /Could not create community\. Please try again\./);
+  assert.match(route, /req\.log\.error/);
 });
