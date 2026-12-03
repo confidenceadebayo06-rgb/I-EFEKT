@@ -202,15 +202,20 @@ app.delete('/api/me', { preHandler: auth }, async (req, reply) => {
     // Serialize against ownership transfers by locking every currently owned parent row.
     await tx.$queryRaw`SELECT id FROM SocialGroup WHERE ownerId = ${req.user!.id} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM Community WHERE ownerId = ${req.user!.id} FOR UPDATE`;
-    const [ownedGroups, ownedCommunities] = await Promise.all([
+    const [ownedGroups, ownedCommunities, sentTips, receivedTips] = await Promise.all([
       tx.socialGroup.count({ where: { ownerId: req.user!.id } }),
-      tx.community.count({ where: { ownerId: req.user!.id } })
+      tx.community.count({ where: { ownerId: req.user!.id } }),
+      tx.creatorTip.count({ where: { senderId: req.user!.id } }),
+      tx.creatorTip.count({ where: { creatorId: req.user!.id } })
     ]);
-    if (ownedGroups || ownedCommunities) return { blocked: true as const, ownedGroups, ownedCommunities };
+    // Tip records intentionally have restrictive user relations; preserve their financial/audit history.
+    if (ownedGroups || ownedCommunities || sentTips || receivedTips) {
+      return { blocked: true as const, ownedGroups, ownedCommunities, sentTips, receivedTips };
+    }
     await tx.user.delete({ where: { id: req.user!.id } });
     return { blocked: false as const };
   });
-  if (deletion.blocked) return reply.code(409).send({ error: 'Transfer ownership of every group and community before deleting this account.', ownedGroups: deletion.ownedGroups, ownedCommunities: deletion.ownedCommunities });
+  if (deletion.blocked) return reply.code(409).send({ error: 'Resolve owned groups/communities and outstanding tip-history retention before deleting this account.', ownedGroups: deletion.ownedGroups, ownedCommunities: deletion.ownedCommunities, sentTips: deletion.sentTips, receivedTips: deletion.receivedTips });
   reply.clearCookie(cookieName, { path: '/' });
   return { ok: true };
 });
