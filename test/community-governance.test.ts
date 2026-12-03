@@ -158,7 +158,7 @@ test('group and community owners cannot leave before transferring ownership', ()
 test('account deletion locks owned spaces before checking ownership', () => {
   const route = server.slice(server.indexOf("app.delete('/api/me'"), server.indexOf("app.get('/api/me/export'"));
   assert.match(route, /prisma\.\$transaction\(async tx =>/);
-  assert.match(route, /SELECT id FROM User WHERE id = \$\{req\.user!\.id\} FOR UPDATE/);
+    assert.ok(route.includes('SELECT id FROM User WHERE id = ${lockId} FOR UPDATE'));
   assert.match(route, /SELECT id FROM SocialGroup WHERE ownerId = \$\{req\.user!\.id\} FOR UPDATE/);
   assert.match(route, /SELECT id FROM Community WHERE ownerId = \$\{req\.user!\.id\} FOR UPDATE/);
   assert.match(route, /tx\.user\.delete/);
