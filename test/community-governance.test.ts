@@ -34,6 +34,13 @@ test('migration is additive and preserves existing membership data', () => {
   assert.doesNotMatch(migration, /DELETE\s+FROM\b/i);
 });
 
+test('legacy group owners receive a membership row when their account exists', () => {
+  assert.match(migration, /INSERT INTO `GroupMember` (`id`, `groupId`, `userId`, `role`, `status`, `joinedAt`)/);
+  assert.match(migration, /INNER JOIN `User` ownerUser ON ownerUser.`id` = sg.`ownerId`/);
+  assert.match(migration, /LEFT JOIN `GroupMember` gm ON gm.`groupId` = sg.`id` AND gm.`userId` = sg.`ownerId`/);
+  assert.match(migration, /WHERE gm.`id` IS NULL/);
+});
+
 test('community and group join approval routes are registered', () => {
   assert.match(server, /\/api\/communities\/:id\/members\/:userId\/approve/);
   assert.match(server, /\/api\/communities\/:id\/members\/:userId\/reject/);
