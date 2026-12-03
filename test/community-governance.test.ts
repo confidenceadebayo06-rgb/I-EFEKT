@@ -151,3 +151,18 @@ test('group and community owners cannot leave before transferring ownership', ()
   assert.match(server, /Transfer group ownership before leaving/);
   assert.match(server, /Transfer community ownership before leaving/);
 });
+
+
+test('account deletion locks owned spaces before checking ownership', () => {
+  const route = server.slice(server.indexOf("app.delete('/api/me'"), server.indexOf("app.get('/api/me/export'"));
+  assert.match(route, /prisma\.\$transaction\(async tx =>/);
+  assert.match(route, /SELECT id FROM SocialGroup WHERE ownerId = \$\{req\.user!\.id\} FOR UPDATE/);
+  assert.match(route, /SELECT id FROM Community WHERE ownerId = \$\{req\.user!\.id\} FOR UPDATE/);
+  assert.match(route, /tx\.user\.delete/);
+});
+
+test('ownership transfer repairs a missing legacy owner membership atomically', () => {
+  assert.match(server, /tx\.groupMember\.upsert\(/);
+  assert.match(server, /tx\.communityMember\.upsert\(/);
+  assert.match(server, /Repair a missing legacy owner membership/);
+});
