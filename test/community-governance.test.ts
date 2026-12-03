@@ -128,3 +128,26 @@ test('invitation permissions are revalidated inside the locked transaction', () 
   assert.match(communityInvite, /SELECT id FROM Community WHERE id = \$\{id\} FOR UPDATE/);
   assert.match(communityInvite, /tx\.communityMember\.findUnique/);
 });
+
+
+test('account deletion is blocked while the user owns groups or communities', () => {
+  const route = server.slice(server.indexOf("app.delete('/api/me'"), server.indexOf("app.get('/api/me/export'"));
+  assert.match(route, /prisma\.socialGroup\.count\(\{ where: \{ ownerId: req\.user!\.id \} \}\)/);
+  assert.match(route, /prisma\.community\.count\(\{ where: \{ ownerId: req\.user!\.id \} \}\)/);
+  assert.match(route, /Transfer ownership of every group and community/);
+});
+
+test('group and community ownership transfers require the current owner and an active target', () => {
+  assert.match(server, /\/api\/groups\/:id\/transfer-ownership/);
+  assert.match(server, /\/api\/communities\/:id\/transfer-ownership/);
+  assert.match(server, /target\.status !== 'ACTIVE'/);
+  assert.match(server, /group\.ownerId !== req\.user!\.id/);
+  assert.match(server, /community\.ownerId !== req\.user!\.id/);
+});
+
+test('group and community owners cannot leave before transferring ownership', () => {
+  assert.match(server, /\/api\/groups\/:id\/leave/);
+  assert.match(server, /\/api\/communities\/:id\/leave/);
+  assert.match(server, /Transfer group ownership before leaving/);
+  assert.match(server, /Transfer community ownership before leaving/);
+});
