@@ -38,8 +38,18 @@ jobs:
         run: npx prisma validate
       - name: Generate Prisma client
         run: npx prisma generate
-      - name: Apply schema to CI MySQL
-        run: npx prisma db push
+      - name: Build the pre-governance baseline in disposable CI MySQL
+        shell: bash
+        run: |
+          cp prisma/schema.prisma /tmp/schema-governance.prisma
+          git fetch --no-tags origin safety/recovery-guardrails-20261202
+          git show origin/safety/recovery-guardrails-20261202:prisma/schema.prisma > prisma/schema.prisma
+          npx prisma db push --skip-generate
+          cp /tmp/schema-governance.prisma prisma/schema.prisma
+      - name: Execute the real governance migration against baseline MySQL
+        run: npx prisma db execute --file prisma/migrations/20261202210000_community_group_governance/migration.sql --schema prisma/schema.prisma
+      - name: Validate the migrated Prisma schema
+        run: npx prisma validate
       - name: Run automated tests
         run: npm test
       - name: Build TypeScript and C++ ranking engine
