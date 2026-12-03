@@ -158,6 +158,7 @@ test('group and community owners cannot leave before transferring ownership', ()
 test('account deletion locks owned spaces before checking ownership', () => {
   const route = server.slice(server.indexOf("app.delete('/api/me'"), server.indexOf("app.get('/api/me/export'"));
   assert.match(route, /prisma\.\$transaction\(async tx =>/);
+  assert.match(route, /SELECT id FROM User WHERE id = \$\{req\.user!\.id\} FOR UPDATE/);
   assert.match(route, /SELECT id FROM SocialGroup WHERE ownerId = \$\{req\.user!\.id\} FOR UPDATE/);
   assert.match(route, /SELECT id FROM Community WHERE ownerId = \$\{req\.user!\.id\} FOR UPDATE/);
   assert.match(route, /tx\.user\.delete/);
@@ -167,4 +168,16 @@ test('ownership transfer repairs a missing legacy owner membership atomically', 
   assert.match(server, /tx\.groupMember\.upsert\(/);
   assert.match(server, /tx\.communityMember\.upsert\(/);
   assert.match(server, /Repair a missing legacy owner membership/);
+});
+
+
+test('group and community creation serialize against account deletion', () => {
+  const groupCreate = server.slice(server.indexOf("app.post('/api/groups'"), server.indexOf("app.get('/api/groups/invitations'"));
+  const communityCreate = server.slice(server.indexOf("app.post('/api/communities'"), server.indexOf("app.post('/api/communities/:id/join'"));
+  assert.match(groupCreate, /SELECT id FROM User WHERE id = \$\{req\.user!\.id\} FOR UPDATE/);
+  assert.match(communityCreate, /SELECT id FROM User WHERE id = \$\{req\.user!\.id\} FOR UPDATE/);
+});
+
+test('ownership transfers lock the recipient account against concurrent deletion', () => {
+  assert.match(server, /SELECT id FROM User WHERE id = \$\{userId\} FOR UPDATE/);
 });
