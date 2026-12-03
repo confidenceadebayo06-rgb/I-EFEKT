@@ -3,9 +3,9 @@ name: I-EFEKT CI
 
 on:
   push:
-    branches: [main, feat/webrtc-video-calls, safety/remove-runtime-db-push-20261202, safety/recovery-guardrails-20261202]
+    branches: [main, feat/webrtc-video-calls, safety/remove-runtime-db-push-20261202, safety/recovery-guardrails-20261202, feature/community-approval-groups-staging]
   pull_request:
-    branches: [main, feat/webrtc-video-calls]
+    branches: [main, feat/webrtc-video-calls, safety/recovery-guardrails-20261202, feature/community-approval-groups-staging]
 
 jobs:
   build-and-mysql:
@@ -38,8 +38,24 @@ jobs:
         run: npx prisma validate
       - name: Generate Prisma client
         run: npx prisma generate
-      - name: Apply schema to CI MySQL
-        run: npx prisma db push
+      - name: Build the pre-governance baseline in disposable CI MySQL
+        shell: bash
+        run: |
+          cp prisma/schema.prisma /tmp/schema-governance.prisma
+          git fetch --no-tags origin safety/recovery-guardrails-20261202
+          git show origin/safety/recovery-guardrails-20261202:prisma/schema.prisma > prisma/schema.prisma
+          npx prisma db push --skip-generate
+          cp /tmp/schema-governance.prisma prisma/schema.prisma
+      - name: Execute the real governance migration against baseline MySQL
+        run: npx prisma db execute --file prisma/migrations/20261202210000_community_group_governance/migration.sql --schema prisma/schema.prisma
+      - name: Assert governance migration columns and defaults in CI MySQL
+        shell: bash
+        run: |
+          test "$(mysql -h 127.0.0.1 -uroot -pci-root-password -N -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='iefekt_ci' AND TABLE_NAME='Community' AND COLUMN_NAME IN ('joinPolicy','visibility','maxMembers','ownerId')")" = "4"
+          test "$(mysql -h 127.0.0.1 -uroot -pci-root-password -N -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='iefekt_ci' AND TABLE_NAME='SocialGroup' AND COLUMN_NAME IN ('joinPolicy','visibility','maxMembers')")" = "3"
+          test "$(mysql -h 127.0.0.1 -uroot -pci-root-password -N -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='iefekt_ci' AND TABLE_NAME='GroupMember' AND COLUMN_NAME IN ('role','status','joinedAt')")" = "3"
+      - name: Validate the migrated Prisma schema
+        run: npx prisma validate
       - name: Run automated tests
         run: npm test
       - name: Build TypeScript and C++ ranking engine
