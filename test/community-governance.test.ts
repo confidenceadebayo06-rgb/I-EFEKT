@@ -190,6 +190,6 @@ test('ownership transfers lock both accounts in deterministic order before locki
     const accountLock = route.indexOf('const lockIds = [req.user!.id, userId].sort()');
     const parentLock = route.indexOf('FOR UPDATE');
     assert.ok(accountLock >= 0 && parentLock > accountLock);
-    assert.match(route, /SELECT id FROM User WHERE id = \\u0024\\{lockId\\} FOR UPDATE/);
+    assert.match(route, /SELECT id FROM User WHERE id = \\$\\{lockId\\} FOR UPDATE/);
   }
 });
