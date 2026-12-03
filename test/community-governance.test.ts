@@ -181,3 +181,15 @@ test('group and community creation serialize against account deletion', () => {
 test('ownership transfers lock the recipient account against concurrent deletion', () => {
   assert.match(server, /SELECT id FROM User WHERE id = \$\{userId\} FOR UPDATE/);
 });
+
+
+test('ownership transfers lock both accounts in deterministic order before locking the parent space', () => {
+  const groupTransfer = server.slice(server.indexOf("app.post('/api/groups/:id/transfer-ownership'"), server.indexOf("app.post('/api/groups/:id/leave'"));
+  const communityTransfer = server.slice(server.indexOf("app.post('/api/communities/:id/transfer-ownership'"), server.indexOf("app.post('/api/communities/:id/leave'"));
+  for (const route of [groupTransfer, communityTransfer]) {
+    const accountLock = route.indexOf('const lockIds = [req.user!.id, userId].sort()');
+    const parentLock = route.indexOf('FOR UPDATE');
+    assert.ok(accountLock >= 0 && parentLock > accountLock);
+    assert.match(route, /SELECT id FROM User WHERE id = \\u0024\\{lockId\\} FOR UPDATE/);
+  }
+});
