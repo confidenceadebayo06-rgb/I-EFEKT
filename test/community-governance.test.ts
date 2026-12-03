@@ -35,7 +35,7 @@ test('migration is additive and preserves existing membership data', () => {
 });
 
 test('legacy group owners receive a membership row when their account exists', () => {
-  assert.match(migration, /INSERT INTO `GroupMember` (`id`, `groupId`, `userId`, `role`, `status`, `joinedAt`)/);
+  assert.match(migration, /INSERT INTO `GroupMember` \(`id`, `groupId`, `userId`, `role`, `status`, `joinedAt`\)/);
   assert.match(migration, /INNER JOIN `User` ownerUser ON ownerUser.`id` = sg.`ownerId`/);
   assert.match(migration, /LEFT JOIN `GroupMember` gm ON gm.`groupId` = sg.`id` AND gm.`userId` = sg.`ownerId`/);
   assert.match(migration, /WHERE gm.`id` IS NULL/);
