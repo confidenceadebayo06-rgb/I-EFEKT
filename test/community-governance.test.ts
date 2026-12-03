@@ -186,6 +186,7 @@ test('ownership transfers lock the recipient account against concurrent deletion
     const route = server.slice(server.indexOf(start), server.indexOf(end));
     assert.ok(route.includes('const lockIds = [req.user!.id, userId].sort()'));
     assert.ok(route.includes('SELECT id FROM User WHERE id = ${lockId} FOR UPDATE'));
+    assert.equal(route.split('SELECT id FROM User WHERE id = ${lockId} FOR UPDATE').length - 1, 1);
   }
 });
 
