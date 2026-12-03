@@ -201,3 +201,11 @@ test('ownership transfers lock both accounts in deterministic order before locki
     assert.ok(route.includes('SELECT id FROM User WHERE id = ${lockId} FOR UPDATE'));
   }
 });
+
+
+test('community creation only reports duplicate-name conflicts for unique violations', () => {
+  const route = server.slice(server.indexOf("app.post('/api/communities'"), server.indexOf("app.post('/api/communities/:id/join'"));
+  assert.match(route, /\(error as any\)\?\.code === 'P2002'/);
+  assert.match(route, /Could not create community\. Please try again\./);
+  assert.match(route, /req\.log\.error/);
+});
