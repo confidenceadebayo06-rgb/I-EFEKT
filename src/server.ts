@@ -198,12 +198,19 @@ app.patch('/api/me/profile', { preHandler: auth }, async (req, reply) => {
 });
 app.delete('/api/me', { preHandler: auth }, async (req, reply) => {
   if ((req.body as any)?.confirm !== 'DELETE MY ACCOUNT') return reply.code(400).send({ error: 'Account deletion confirmation is required.' });
-  const [ownedGroups, ownedCommunities] = await Promise.all([
-    prisma.socialGroup.count({ where: { ownerId: req.user!.id } }),
-    prisma.community.count({ where: { ownerId: req.user!.id } })
-  ]);
-  if (ownedGroups || ownedCommunities) return reply.code(409).send({ error: 'Transfer ownership of every group and community before deleting this account.', ownedGroups, ownedCommunities });
-  await prisma.user.delete({ where: { id: req.user!.id } });
+  const deletion = await prisma.$transaction(async tx => {
+    // Serialize against ownership transfers by locking every currently owned parent row.
+    await tx.$queryRaw`SELECT id FROM SocialGroup WHERE ownerId = ${req.user!.id} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM Community WHERE ownerId = ${req.user!.id} FOR UPDATE`;
+    const [ownedGroups, ownedCommunities] = await Promise.all([
+      tx.socialGroup.count({ where: { ownerId: req.user!.id } }),
+      tx.community.count({ where: { ownerId: req.user!.id } })
+    ]);
+    if (ownedGroups || ownedCommunities) return { blocked: true as const, ownedGroups, ownedCommunities };
+    await tx.user.delete({ where: { id: req.user!.id } });
+    return { blocked: false as const };
+  });
+  if (deletion.blocked) return reply.code(409).send({ error: 'Transfer ownership of every group and community before deleting this account.', ownedGroups: deletion.ownedGroups, ownedCommunities: deletion.ownedCommunities });
   reply.clearCookie(cookieName, { path: '/' });
   return { ok: true };
 });
@@ -469,6 +476,12 @@ app.post('/api/groups/:id/transfer-ownership', { preHandler: auth }, async (req,
     if (group.ownerId !== req.user!.id || (actor && (actor.status !== 'ACTIVE' || actor.role !== 'OWNER'))) return 'forbidden' as const;
     const target = await tx.groupMember.findUnique({ where: { groupId_userId: { groupId: id, userId } } });
     if (!target || target.status !== 'ACTIVE') return 'target-not-active' as const;
+    // Repair a missing legacy owner membership within the same transaction.
+    await tx.groupMember.upsert({
+      where: { groupId_userId: { groupId: id, userId: req.user!.id } },
+      create: { groupId: id, userId: req.user!.id, role: 'OWNER', status: 'ACTIVE' },
+      update: { role: 'OWNER', status: 'ACTIVE' }
+    });
     await tx.groupMember.updateMany({ where: { groupId: id, userId: req.user!.id }, data: { role: 'MEMBER' } });
     await tx.groupMember.update({ where: { groupId_userId: { groupId: id, userId } }, data: { role: 'OWNER' } });
     await tx.socialGroup.update({ where: { id }, data: { ownerId: userId } });
@@ -692,6 +705,12 @@ app.post('/api/communities/:id/transfer-ownership', { preHandler: auth }, async 
     if (community.ownerId !== req.user!.id || (actor && (actor.status !== 'ACTIVE' || actor.role !== 'OWNER'))) return 'forbidden' as const;
     const target = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId } } });
     if (!target || target.status !== 'ACTIVE') return 'target-not-active' as const;
+    // Repair a missing legacy owner membership within the same transaction.
+    await tx.communityMember.upsert({
+      where: { communityId_userId: { communityId: id, userId: req.user!.id } },
+      create: { communityId: id, userId: req.user!.id, role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() },
+      update: { role: 'OWNER', status: 'ACTIVE', approvedAt: new Date() }
+    });
     await tx.communityMember.updateMany({ where: { communityId: id, userId: req.user!.id }, data: { role: 'MEMBER' } });
     await tx.communityMember.update({ where: { communityId_userId: { communityId: id, userId } }, data: { role: 'OWNER' } });
     await tx.community.update({ where: { id }, data: { ownerId: userId } });
