@@ -732,8 +732,6 @@ app.post('/api/communities/:id/transfer-ownership', { preHandler: auth }, async 
     if (!community) return 'missing' as const;
     const actor = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId: req.user!.id } } });
     if (community.ownerId !== req.user!.id || (actor && (actor.status !== 'ACTIVE' || actor.role !== 'OWNER'))) return 'forbidden' as const;
-    const targetUser = await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
-    if (!Array.isArray(targetUser) || targetUser.length === 0) return 'target-not-active' as const;
     const target = await tx.communityMember.findUnique({ where: { communityId_userId: { communityId: id, userId } } });
     if (!target || target.status !== 'ACTIVE') return 'target-not-active' as const;
     // Repair a missing legacy owner membership within the same transaction.
