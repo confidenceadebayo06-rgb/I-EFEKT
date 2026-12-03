@@ -479,6 +479,14 @@ app.post('/api/groups/:id/transfer-ownership', { preHandler: auth }, async (req,
   const userId = String((req.body as any)?.userId || '');
   if (!userId || userId === req.user!.id) return reply.code(400).send({ error: 'Choose another active group member as the new owner.' });
   const outcome = await prisma.$transaction(async tx => {
+    // Acquire both account locks in deterministic order before the group lock.
+    // Account deletion uses the same User-then-parent order, avoiding lock-order inversion.
+    const lockIds = [req.user!.id, userId].sort();
+    for (const lockId of lockIds) {
+      const lockedUser = await tx.$queryRaw`SELECT id FROM User WHERE id = ${lockId} FOR UPDATE`;
+      if ((!Array.isArray(lockedUser) || lockedUser.length === 0) && lockId === req.user!.id) return 'forbidden' as const;
+      if ((!Array.isArray(lockedUser) || lockedUser.length === 0) && lockId === userId) return 'target-not-active' as const;
+    }
     await tx.$queryRaw`SELECT id FROM SocialGroup WHERE id = ${id} FOR UPDATE`;
     const group = await tx.socialGroup.findUnique({ where: { id } });
     if (!group) return 'missing' as const;
@@ -713,6 +721,14 @@ app.post('/api/communities/:id/transfer-ownership', { preHandler: auth }, async 
   const userId = String((req.body as any)?.userId || '');
   if (!userId || userId === req.user!.id) return reply.code(400).send({ error: 'Choose another active community member as the new owner.' });
   const outcome = await prisma.$transaction(async tx => {
+    // Acquire both account locks in deterministic order before the community lock.
+    // Account deletion uses the same User-then-parent order, avoiding lock-order inversion.
+    const lockIds = [req.user!.id, userId].sort();
+    for (const lockId of lockIds) {
+      const lockedUser = await tx.$queryRaw`SELECT id FROM User WHERE id = ${lockId} FOR UPDATE`;
+      if ((!Array.isArray(lockedUser) || lockedUser.length === 0) && lockId === req.user!.id) return 'forbidden' as const;
+      if ((!Array.isArray(lockedUser) || lockedUser.length === 0) && lockId === userId) return 'target-not-active' as const;
+    }
     await tx.$queryRaw`SELECT id FROM Community WHERE id = ${id} FOR UPDATE`;
     const community = await tx.community.findUnique({ where: { id } });
     if (!community) return 'missing' as const;
