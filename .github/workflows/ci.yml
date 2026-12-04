@@ -3,9 +3,9 @@ name: I-EFEKT CI
 
 on:
   push:
-    branches: [main, feat/webrtc-video-calls, safety/remove-runtime-db-push-20261202]
+    branches: [main, feat/webrtc-video-calls, safety/remove-runtime-db-push-20261202, safety/recovery-guardrails-20261202]
   pull_request:
-    branches: [main, feat/webrtc-video-calls]
+    branches: [main, feat/webrtc-video-calls, safety/recovery-guardrails-20261202]
 
 jobs:
   build-and-mysql:

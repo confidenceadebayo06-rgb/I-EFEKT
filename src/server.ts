@@ -121,7 +121,12 @@ app.get('/api/health', async (_req, reply) => {
     await prisma.$queryRaw`SELECT 1`;
     return { ok: true, service: 'iefekt-api', database: 'connected', rankingEngine: rankingEngine.status(), timestamp: new Date().toISOString() };
   } catch (error) {
-    app.log.error({ error }, 'Database health check failed');
+    const dbError = error as { code?: string; message?: string; name?: string };
+    app.log.error({
+      errorName: dbError?.name || 'UnknownError',
+      errorCode: dbError?.code || null,
+      errorMessage: (dbError?.message || String(error)).replace(/mysql:\/\/[^\s]+/gi, 'mysql://[redacted]'),
+    }, 'Database health check failed');
     return reply.code(503).send({ ok: false, service: 'iefekt-api', database: 'unavailable' });
   }
 });
