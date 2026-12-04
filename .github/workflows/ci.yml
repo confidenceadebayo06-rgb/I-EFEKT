@@ -3,7 +3,7 @@ name: I-EFEKT CI
 
 on:
   push:
-    branches: [main, feat/webrtc-video-calls, safety/remove-runtime-db-push-20261202, safety/recovery-guardrails-20261202]
+    branches: [main, feat/webrtc-video-calls, safety/remove-runtime-db-push-20261202, safety/recovery-guardrails-20261202, recovery/user-skill-goal-staging]
   pull_request:
     branches: [main, feat/webrtc-video-calls]
 
